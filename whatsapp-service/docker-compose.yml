@@ -1,0 +1,32 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:7
+    container_name: shekinahtv-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    environment:
+      - MONGO_INITDB_DATABASE=shekinahtv
+
+  whatsapp-service:
+    build: .
+    container_name: shekinahtv-whatsapp
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    depends_on:
+      - mongodb
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017/shekinahtv
+      - PORT=3001
+    volumes:
+      - ./session-data:/app/session-data
+      - ./media:/app/media
+      - ./logs:/app/logs
+
+volumes:
+  mongodb_data:
