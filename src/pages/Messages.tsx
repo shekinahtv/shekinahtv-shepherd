@@ -2,103 +2,162 @@ import { useState } from "react";
 import {
   Send,
   Image,
-  Mic,
   Link2,
   Users,
-  Clock,
-  Smile,
-  Paperclip,
-  X,
+  Loader2,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { useContacts } from "@/hooks/useContacts";
+import { useMessages } from "@/hooks/useMessages";
+import { useToast } from "@/hooks/use-toast";
 
-type MessageType = "text" | "image" | "voice" | "link";
+type MessageType = "text" | "image" | "link";
 
-const recipientGroups = [
-  { id: "all", name: "All Contacts", count: 3847 },
-  { id: "sunday", name: "Sunday Service", count: 1247 },
-  { id: "prayer", name: "Prayer Group", count: 456 },
-  { id: "youth", name: "Youth Ministry", count: 892 },
-  { id: "women", name: "Women's Fellowship", count: 312 },
-];
-
-const messageTemplates = [
-  {
-    id: "1",
-    name: "Sunday Reminder",
-    content:
-      "🙏 Dear beloved, join us this Sunday for worship service at 9 AM. Feel the presence of God with SHEKINAH TV!",
-  },
-  {
-    id: "2",
-    name: "Prayer Meeting",
-    content:
-      "📖 Weekly Bible study and prayer meeting tomorrow at 6 PM. Don't miss this time of fellowship!",
-  },
-  {
-    id: "3",
-    name: "Special Event",
-    content:
-      "✨ You're invited to our special program! Details: [EVENT_NAME] on [DATE] at [TIME]. Be blessed!",
-  },
-];
+const WHATSAPP_ENGINE_URL = import.meta.env.VITE_WHATSAPP_ENGINE_URL || "http://localhost:3001";
 
 export default function Messages() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<MessageType>("text");
-  const [selectedGroups, setSelectedGroups] = useState<string[]>(["all"]);
+  const [selectedGroup, setSelectedGroup] = useState<string>("all");
   const [mediaUrl, setMediaUrl] = useState("");
-  const [showTemplates, setShowTemplates] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [sendProgress, setSendProgress] = useState({ sent: 0, failed: 0, total: 0 });
 
-  const toggleGroup = (id: string) => {
-    if (id === "all") {
-      setSelectedGroups(["all"]);
-    } else {
-      setSelectedGroups((prev) => {
-        const filtered = prev.filter((g) => g !== "all");
-        if (filtered.includes(id)) {
-          return filtered.filter((g) => g !== id);
-        }
-        return [...filtered, id];
+  const { contacts } = useContacts();
+  const { createMessage, updateMessageStatus, addMessageLog } = useMessages();
+  const { toast } = useToast();
+
+  // Get unique groups from contacts
+  const groups = ["all", ...new Set(contacts.map((c) => c.group_name))];
+  
+  // Filter active contacts by selected group
+  const activeContacts = contacts.filter((c) => c.active);
+  const targetContacts = selectedGroup === "all" 
+    ? activeContacts 
+    : activeContacts.filter((c) => c.group_name === selectedGroup);
+
+  const handleSend = async () => {
+    if (!message.trim() || targetContacts.length === 0) return;
+
+    setIsSending(true);
+    setSendProgress({ sent: 0, failed: 0, total: targetContacts.length });
+
+    try {
+      // Create message record in database
+      const messageRecord = await createMessage.mutateAsync({
+        content: message,
+        message_type: messageType,
+        media_url: mediaUrl || undefined,
+        target_group: selectedGroup === "all" ? undefined : selectedGroup,
+        target_all: selectedGroup === "all",
+        total_recipients: targetContacts.length,
       });
+
+      // Update status to sending
+      await updateMessageStatus.mutateAsync({
+        id: messageRecord.id,
+        status: "sending",
+      });
+
+      let sentCount = 0;
+      let failedCount = 0;
+
+      // Send to each contact via external WhatsApp engine
+      for (const contact of targetContacts) {
+        try {
+          const response = await fetch(`${WHATSAPP_ENGINE_URL}/api/messages/send-single`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              phone: contact.phone,
+              message: message + "\n\nReply STOP to unsubscribe",
+              type: messageType,
+              mediaUrl: mediaUrl || undefined,
+            }),
+          });
+
+          if (response.ok) {
+            sentCount++;
+            await addMessageLog.mutateAsync({
+              message_id: messageRecord.id,
+              contact_id: contact.id,
+              phone: contact.phone,
+              status: "sent",
+            });
+          } else {
+            failedCount++;
+            await addMessageLog.mutateAsync({
+              message_id: messageRecord.id,
+              contact_id: contact.id,
+              phone: contact.phone,
+              status: "failed",
+              error: "Failed to send",
+            });
+          }
+        } catch (error) {
+          failedCount++;
+          await addMessageLog.mutateAsync({
+            message_id: messageRecord.id,
+            contact_id: contact.id,
+            phone: contact.phone,
+            status: "failed",
+            error: error instanceof Error ? error.message : "Unknown error",
+          });
+        }
+
+        setSendProgress({ sent: sentCount, failed: failedCount, total: targetContacts.length });
+      }
+
+      // Update final status
+      await updateMessageStatus.mutateAsync({
+        id: messageRecord.id,
+        status: "completed",
+        sent_count: sentCount,
+        failed_count: failedCount,
+      });
+
+      toast({
+        title: "Messages sent",
+        description: `${sentCount} sent, ${failedCount} failed`,
+      });
+
+      // Reset form
+      setMessage("");
+      setMediaUrl("");
+    } catch (error) {
+      toast({
+        title: "Failed to send messages",
+        description: error instanceof Error ? error.message : "Unknown error",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSending(false);
     }
   };
-
-  const selectTemplate = (content: string) => {
-    setMessage(content);
-    setShowTemplates(false);
-  };
-
-  const totalRecipients = selectedGroups.includes("all")
-    ? recipientGroups[0].count
-    : recipientGroups
-        .filter((g) => selectedGroups.includes(g.id))
-        .reduce((sum, g) => sum + g.count, 0);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       {/* Message Composer */}
       <div className="lg:col-span-2 space-y-6">
         <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-4">
-            Compose Message
-          </h3>
+          <h3 className="text-lg font-semibold text-foreground mb-4">Compose Message</h3>
 
           {/* Message Type Tabs */}
           <div className="flex gap-2 mb-4">
             {[
               { type: "text", icon: Send, label: "Text" },
               { type: "image", icon: Image, label: "Image" },
-              { type: "voice", icon: Mic, label: "Voice" },
               { type: "link", icon: Link2, label: "Link" },
             ].map((item) => (
               <button
                 key={item.type}
                 onClick={() => setMessageType(item.type as MessageType)}
+                disabled={isSending}
                 className={cn(
                   "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all",
                   messageType === item.type
@@ -113,127 +172,85 @@ export default function Messages() {
           </div>
 
           {/* Media Input */}
-          {(messageType === "image" || messageType === "voice" || messageType === "link") && (
+          {(messageType === "image" || messageType === "link") && (
             <div className="mb-4">
               <label className="text-sm font-medium text-foreground mb-2 block">
-                {messageType === "image" && "Image URL or Upload"}
-                {messageType === "voice" && "Voice Note URL or Record"}
-                {messageType === "link" && "Link URL"}
+                {messageType === "image" ? "Image URL" : "Link URL"}
               </label>
-              <div className="flex gap-2">
-                <Input
-                  placeholder={
-                    messageType === "image"
-                      ? "https://example.com/image.jpg"
-                      : messageType === "voice"
-                      ? "Upload voice note..."
-                      : "https://youtube.com/watch?v=..."
-                  }
-                  value={mediaUrl}
-                  onChange={(e) => setMediaUrl(e.target.value)}
-                />
-                {messageType !== "link" && (
-                  <Button variant="outline" size="icon">
-                    <Paperclip className="h-4 w-4" />
-                  </Button>
-                )}
-              </div>
+              <Input
+                placeholder={
+                  messageType === "image"
+                    ? "https://example.com/image.jpg"
+                    : "https://youtube.com/watch?v=..."
+                }
+                value={mediaUrl}
+                onChange={(e) => setMediaUrl(e.target.value)}
+                disabled={isSending}
+              />
             </div>
           )}
 
           {/* Message Text */}
-          <div className="relative mb-4">
+          <div className="mb-4">
             <Textarea
               placeholder="Type your message here... Use emojis to make it engaging! 🙏✨"
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              className="min-h-[150px] resize-none pr-12"
+              className="min-h-[150px] resize-none"
+              disabled={isSending}
             />
-            <div className="absolute bottom-3 right-3 flex gap-1">
-              <button
-                onClick={() => setShowTemplates(!showTemplates)}
-                className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-                title="Templates"
-              >
-                <Paperclip className="h-4 w-4" />
-              </button>
-              <button
-                className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-                title="Add emoji"
-              >
-                <Smile className="h-4 w-4" />
-              </button>
-            </div>
           </div>
 
-          {/* Templates Dropdown */}
-          {showTemplates && (
+          {/* Character Count */}
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-sm text-muted-foreground">{message.length} characters</span>
+            <span className="text-sm text-muted-foreground">Max recommended: 1000 characters</span>
+          </div>
+
+          {/* Safety Notice */}
+          <div className="flex items-center gap-2 p-3 rounded-lg bg-warning/10 text-warning mb-4">
+            <AlertTriangle className="h-4 w-4" />
+            <span className="text-sm">"Reply STOP to unsubscribe" will be added automatically</span>
+          </div>
+
+          {/* Send Progress */}
+          {isSending && (
             <div className="mb-4 p-4 rounded-lg border border-border bg-muted/50">
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-sm font-medium text-foreground">
-                  Message Templates
-                </h4>
-                <button
-                  onClick={() => setShowTemplates(false)}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+              <div className="flex items-center gap-2 mb-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span className="text-sm font-medium">Sending messages...</span>
               </div>
-              <div className="space-y-2">
-                {messageTemplates.map((template) => (
-                  <button
-                    key={template.id}
-                    onClick={() => selectTemplate(template.content)}
-                    className="w-full text-left p-3 rounded-lg border border-border bg-card hover:border-primary/50 transition-colors"
-                  >
-                    <p className="text-sm font-medium text-foreground">
-                      {template.name}
-                    </p>
-                    <p className="text-xs text-muted-foreground truncate mt-1">
-                      {template.content}
-                    </p>
-                  </button>
-                ))}
+              <div className="flex gap-4 text-sm">
+                <span className="text-green-600">✓ {sendProgress.sent} sent</span>
+                <span className="text-destructive">✗ {sendProgress.failed} failed</span>
+                <span className="text-muted-foreground">of {sendProgress.total} total</span>
               </div>
             </div>
           )}
 
-          {/* Character Count */}
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-sm text-muted-foreground">
-              {message.length} characters
-            </span>
-            <span className="text-sm text-muted-foreground">
-              Max recommended: 1000 characters
-            </span>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex gap-3">
-            <Button
-              variant="outline"
-              className="flex-1"
-              disabled={!message.trim()}
-            >
-              <Clock className="h-4 w-4 mr-2" />
-              Schedule
-            </Button>
-            <Button
-              className="flex-1 gradient-flame text-white border-0"
-              disabled={!message.trim() || selectedGroups.length === 0}
-            >
-              <Send className="h-4 w-4 mr-2" />
-              Send to {totalRecipients.toLocaleString()} recipients
-            </Button>
-          </div>
+          {/* Action Button */}
+          <Button
+            className="w-full gradient-flame text-white border-0"
+            disabled={!message.trim() || targetContacts.length === 0 || isSending}
+            onClick={handleSend}
+          >
+            {isSending ? (
+              <>
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                Sending...
+              </>
+            ) : (
+              <>
+                <Send className="h-4 w-4 mr-2" />
+                Send to {targetContacts.length.toLocaleString()} recipients
+              </>
+            )}
+          </Button>
         </div>
 
         {/* Preview */}
         <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-4">
-            Message Preview
-          </h3>
+          <h3 className="text-lg font-semibold text-foreground mb-4">Message Preview</h3>
           <div className="max-w-sm mx-auto">
             <div className="bg-muted rounded-2xl rounded-tl-none p-4">
               {mediaUrl && (messageType === "image" || messageType === "link") && (
@@ -241,27 +258,12 @@ export default function Messages() {
                   {messageType === "image" ? "📷 Image Preview" : "🔗 Link Preview"}
                 </div>
               )}
-              {messageType === "voice" && mediaUrl && (
-                <div className="mb-2 p-3 rounded-lg bg-secondary flex items-center gap-2">
-                  <div className="h-8 w-8 rounded-full gradient-flame flex items-center justify-center">
-                    <Mic className="h-4 w-4 text-white" />
-                  </div>
-                  <div className="flex-1 h-1 bg-border rounded-full overflow-hidden">
-                    <div className="h-full w-1/3 gradient-flame rounded-full" />
-                  </div>
-                  <span className="text-xs text-muted-foreground">0:32</span>
-                </div>
-              )}
               <p className="text-sm text-foreground whitespace-pre-wrap">
                 {message || "Your message will appear here..."}
               </p>
-              <p className="text-xs text-muted-foreground mt-2 text-right">
-                Just now
-              </p>
+              <p className="text-xs text-muted-foreground mt-2">Reply STOP to unsubscribe</p>
+              <p className="text-xs text-muted-foreground mt-2 text-right">Just now</p>
             </div>
-            <p className="text-xs text-center text-muted-foreground mt-3">
-              Reply STOP to unsubscribe
-            </p>
           </div>
         </div>
       </div>
@@ -274,71 +276,54 @@ export default function Messages() {
             Recipients
           </h3>
           <div className="space-y-2">
-            {recipientGroups.map((group) => (
-              <button
-                key={group.id}
-                onClick={() => toggleGroup(group.id)}
-                className={cn(
-                  "w-full flex items-center justify-between p-3 rounded-lg text-left transition-all",
-                  selectedGroups.includes(group.id)
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted hover:bg-muted/80 text-foreground"
-                )}
-              >
-                <span className="text-sm font-medium">{group.name}</span>
-                <Badge
-                  variant={selectedGroups.includes(group.id) ? "secondary" : "outline"}
+            {groups.map((group) => {
+              const count = group === "all" 
+                ? activeContacts.length 
+                : activeContacts.filter((c) => c.group_name === group).length;
+              
+              return (
+                <button
+                  key={group}
+                  onClick={() => setSelectedGroup(group)}
+                  disabled={isSending}
+                  className={cn(
+                    "w-full flex items-center justify-between p-3 rounded-lg text-left transition-all",
+                    selectedGroup === group
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted hover:bg-muted/80 text-foreground"
+                  )}
                 >
-                  {group.count.toLocaleString()}
-                </Badge>
-              </button>
-            ))}
+                  <span className="text-sm font-medium capitalize">
+                    {group === "all" ? "All Active Contacts" : group}
+                  </span>
+                  <Badge variant={selectedGroup === group ? "secondary" : "outline"}>
+                    {count}
+                  </Badge>
+                </button>
+              );
+            })}
           </div>
           <div className="mt-4 pt-4 border-t border-border">
             <p className="text-sm text-muted-foreground">
               Total selected:{" "}
               <span className="font-semibold text-foreground">
-                {totalRecipients.toLocaleString()}
+                {targetContacts.length.toLocaleString()}
               </span>
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Only active contacts will receive messages
             </p>
           </div>
         </div>
 
-        {/* Sending Options */}
+        {/* Info Card */}
         <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-4">
-            Sending Options
-          </h3>
-          <div className="space-y-4">
-            <div>
-              <label className="text-sm font-medium text-foreground mb-2 block">
-                Delay between messages
-              </label>
-              <select className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground text-sm">
-                <option>No delay</option>
-                <option>1 second</option>
-                <option>2 seconds</option>
-                <option>5 seconds</option>
-                <option>10 seconds</option>
-              </select>
-              <p className="text-xs text-muted-foreground mt-1">
-                Helps prevent rate limiting
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <input
-                type="checkbox"
-                id="include-unsubscribe"
-                defaultChecked
-                className="rounded border-border"
-              />
-              <label
-                htmlFor="include-unsubscribe"
-                className="text-sm text-foreground"
-              >
-                Include unsubscribe instruction
-              </label>
-            </div>
+          <h3 className="text-lg font-semibold text-foreground mb-4">Send Flow</h3>
+          <div className="space-y-3 text-sm text-muted-foreground">
+            <p>1. Message is saved to database</p>
+            <p>2. Each contact is sent via WhatsApp engine</p>
+            <p>3. Logs are recorded for each send</p>
+            <p>4. Stopped contacts are excluded</p>
           </div>
         </div>
       </div>

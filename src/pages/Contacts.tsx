@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
   Search,
   Upload,
@@ -6,103 +6,65 @@ import {
   Filter,
   MoreVertical,
   Phone,
-  Mail,
-  Tag,
   CheckCircle,
   XCircle,
+  Loader2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { useContacts, Contact } from "@/hooks/useContacts";
 
-interface Contact {
-  id: string;
-  name: string;
-  phone: string;
-  email?: string;
-  language: string;
-  tags: string[];
-  optedIn: boolean;
-  lastContacted?: string;
-}
-
-const mockContacts: Contact[] = [
-  {
-    id: "1",
-    name: "Grace Okonkwo",
-    phone: "+234 801 234 5678",
-    email: "grace@email.com",
-    language: "English",
-    tags: ["Sunday Service", "Prayer Group"],
-    optedIn: true,
-    lastContacted: "2 days ago",
-  },
-  {
-    id: "2",
-    name: "Emmanuel Adeyemi",
-    phone: "+234 802 345 6789",
-    language: "Yoruba",
-    tags: ["Youth Ministry"],
-    optedIn: true,
-    lastContacted: "1 week ago",
-  },
-  {
-    id: "3",
-    name: "Mary Nnamdi",
-    phone: "+234 803 456 7890",
-    email: "mary.n@email.com",
-    language: "Igbo",
-    tags: ["Women's Fellowship", "Choir"],
-    optedIn: true,
-    lastContacted: "3 days ago",
-  },
-  {
-    id: "4",
-    name: "John Mensah",
-    phone: "+233 24 567 8901",
-    language: "Twi",
-    tags: ["International"],
-    optedIn: false,
-    lastContacted: "1 month ago",
-  },
-  {
-    id: "5",
-    name: "Sarah Kamau",
-    phone: "+254 712 345 678",
-    email: "sarah.k@email.com",
-    language: "Swahili",
-    tags: ["New Member", "Youth Ministry"],
-    optedIn: true,
-    lastContacted: "Yesterday",
-  },
-];
-
-const tagColors: Record<string, string> = {
-  "Sunday Service": "bg-primary/10 text-primary",
-  "Prayer Group": "bg-accent/10 text-accent",
-  "Youth Ministry": "bg-success/10 text-success",
-  "Women's Fellowship": "bg-warning/10 text-warning",
-  Choir: "bg-destructive/10 text-destructive",
-  International: "bg-secondary text-secondary-foreground",
-  "New Member": "bg-accent/20 text-accent",
-};
+const GROUPS = ["General", "Youth", "Prayer", "Sunday", "Women", "Men", "Choir", "Elders"];
 
 export default function Contacts() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [groupFilter, setGroupFilter] = useState<string>("all");
   const [selectedContacts, setSelectedContacts] = useState<string[]>([]);
+  const [addDialogOpen, setAddDialogOpen] = useState(false);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [newContact, setNewContact] = useState({
+    name: "",
+    phone: "",
+    group_name: "General",
+    notes: "",
+  });
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const filteredContacts = mockContacts.filter(
-    (contact) =>
+  const { contacts, isLoading, addContact, updateContact, deleteContact, importContacts } = useContacts();
+
+  const filteredContacts = contacts.filter((contact) => {
+    const matchesSearch =
       contact.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      contact.phone.includes(searchQuery)
-  );
+      contact.phone.includes(searchQuery);
+    const matchesGroup = groupFilter === "all" || contact.group_name === groupFilter;
+    return matchesSearch && matchesGroup;
+  });
 
   const toggleContact = (id: string) => {
     setSelectedContacts((prev) =>
@@ -118,6 +80,78 @@ export default function Contacts() {
     }
   };
 
+  const handleAddContact = async () => {
+    if (!newContact.phone.trim()) return;
+    
+    await addContact.mutateAsync({
+      name: newContact.name,
+      phone: newContact.phone,
+      group_name: newContact.group_name,
+      notes: newContact.notes,
+      active: true,
+    });
+    
+    setNewContact({ name: "", phone: "", group_name: "General", notes: "" });
+    setAddDialogOpen(false);
+  };
+
+  const handleToggleActive = async (contact: Contact) => {
+    await updateContact.mutateAsync({
+      id: contact.id,
+      active: !contact.active,
+    });
+  };
+
+  const handleDeleteContact = async (id: string) => {
+    await deleteContact.mutateAsync(id);
+  };
+
+  const handleCSVImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const text = await file.text();
+    const lines = text.split("\n").filter((line) => line.trim());
+    const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+    
+    const phoneIndex = headers.findIndex((h) => h.includes("phone"));
+    const nameIndex = headers.findIndex((h) => h.includes("name"));
+    const groupIndex = headers.findIndex((h) => h.includes("group"));
+
+    if (phoneIndex === -1) {
+      alert("CSV must have a 'phone' column");
+      return;
+    }
+
+    const contactsToImport = lines.slice(1).map((line) => {
+      const values = line.split(",").map((v) => v.trim().replace(/^"|"$/g, ""));
+      return {
+        phone: values[phoneIndex] || "",
+        name: nameIndex !== -1 ? values[nameIndex] || "" : "",
+        group_name: groupIndex !== -1 ? values[groupIndex] || "General" : "General",
+        active: true,
+        notes: "",
+      };
+    }).filter((c) => c.phone);
+
+    await importContacts.mutateAsync(contactsToImport);
+    setImportDialogOpen(false);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="flex gap-4">
+          <Skeleton className="h-10 flex-1 max-w-md" />
+          <Skeleton className="h-10 w-24" />
+          <Skeleton className="h-10 w-32" />
+        </div>
+        <Skeleton className="h-96" />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Header Actions */}
@@ -132,15 +166,23 @@ export default function Contacts() {
           />
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm">
-            <Filter className="h-4 w-4 mr-2" />
-            Filter
-          </Button>
-          <Button variant="outline" size="sm">
+          <Select value={groupFilter} onValueChange={setGroupFilter}>
+            <SelectTrigger className="w-32">
+              <Filter className="h-4 w-4 mr-2" />
+              <SelectValue placeholder="Filter" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Groups</SelectItem>
+              {GROUPS.map((group) => (
+                <SelectItem key={group} value={group}>{group}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button variant="outline" size="sm" onClick={() => setImportDialogOpen(true)}>
             <Upload className="h-4 w-4 mr-2" />
             Import CSV
           </Button>
-          <Button size="sm" className="gradient-flame text-white border-0">
+          <Button size="sm" className="gradient-flame text-white border-0" onClick={() => setAddDialogOpen(true)}>
             <Plus className="h-4 w-4 mr-2" />
             Add Contact
           </Button>
@@ -153,12 +195,6 @@ export default function Contacts() {
           <span className="text-sm font-medium text-primary">
             {selectedContacts.length} selected
           </span>
-          <Button variant="outline" size="sm">
-            Send Message
-          </Button>
-          <Button variant="outline" size="sm">
-            Add Tag
-          </Button>
           <Button variant="ghost" size="sm" onClick={() => setSelectedContacts([])}>
             Clear
           </Button>
@@ -174,121 +210,98 @@ export default function Contacts() {
                 <th className="text-left py-3 px-4 w-12">
                   <input
                     type="checkbox"
-                    checked={
-                      selectedContacts.length === filteredContacts.length &&
-                      filteredContacts.length > 0
-                    }
+                    checked={selectedContacts.length === filteredContacts.length && filteredContacts.length > 0}
                     onChange={toggleAll}
                     className="rounded border-border"
                   />
                 </th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">
-                  Contact
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">
-                  Language
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">
-                  Tags
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">
-                  Status
-                </th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">
-                  Last Contact
-                </th>
+                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Contact</th>
+                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Group</th>
+                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Status</th>
+                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Added</th>
                 <th className="w-12"></th>
               </tr>
             </thead>
             <tbody>
-              {filteredContacts.map((contact) => (
-                <tr
-                  key={contact.id}
-                  className={cn(
-                    "border-b border-border/50 transition-colors hover:bg-muted/30",
-                    selectedContacts.includes(contact.id) && "bg-primary/5"
-                  )}
-                >
-                  <td className="py-3 px-4">
-                    <input
-                      type="checkbox"
-                      checked={selectedContacts.includes(contact.id)}
-                      onChange={() => toggleContact(contact.id)}
-                      className="rounded border-border"
-                    />
-                  </td>
-                  <td className="py-3 px-4">
-                    <div className="flex items-center gap-3">
-                      <div className="h-10 w-10 rounded-full gradient-primary flex items-center justify-center text-primary-foreground font-semibold">
-                        {contact.name.charAt(0)}
-                      </div>
-                      <div>
-                        <p className="font-medium text-foreground">{contact.name}</p>
-                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Phone className="h-3 w-3" />
-                          {contact.phone}
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <Badge variant="secondary">{contact.language}</Badge>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div className="flex flex-wrap gap-1">
-                      {contact.tags.slice(0, 2).map((tag) => (
-                        <span
-                          key={tag}
-                          className={cn(
-                            "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
-                            tagColors[tag] || "bg-muted text-muted-foreground"
-                          )}
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                      {contact.tags.length > 2 && (
-                        <span className="text-xs text-muted-foreground">
-                          +{contact.tags.length - 2}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    {contact.optedIn ? (
-                      <span className="inline-flex items-center gap-1 text-sm text-success">
-                        <CheckCircle className="h-4 w-4" />
-                        Opted In
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-sm text-destructive">
-                        <XCircle className="h-4 w-4" />
-                        Opted Out
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3 px-4 text-sm text-muted-foreground">
-                    {contact.lastContacted}
-                  </td>
-                  <td className="py-3 px-4">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8">
-                          <MoreVertical className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem>View Details</DropdownMenuItem>
-                        <DropdownMenuItem>Send Message</DropdownMenuItem>
-                        <DropdownMenuItem>Edit Tags</DropdownMenuItem>
-                        <DropdownMenuItem className="text-destructive">
-                          Delete Contact
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+              {filteredContacts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-muted-foreground">
+                    No contacts found. Add your first contact to get started.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredContacts.map((contact) => (
+                  <tr
+                    key={contact.id}
+                    className={cn(
+                      "border-b border-border/50 transition-colors hover:bg-muted/30",
+                      selectedContacts.includes(contact.id) && "bg-primary/5"
+                    )}
+                  >
+                    <td className="py-3 px-4">
+                      <input
+                        type="checkbox"
+                        checked={selectedContacts.includes(contact.id)}
+                        onChange={() => toggleContact(contact.id)}
+                        className="rounded border-border"
+                      />
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-3">
+                        <div className="h-10 w-10 rounded-full gradient-primary flex items-center justify-center text-primary-foreground font-semibold">
+                          {contact.name?.charAt(0) || "?"}
+                        </div>
+                        <div>
+                          <p className="font-medium text-foreground">{contact.name || "Unknown"}</p>
+                          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                            <Phone className="h-3 w-3" />
+                            {contact.phone}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <Badge variant="secondary">{contact.group_name}</Badge>
+                    </td>
+                    <td className="py-3 px-4">
+                      {contact.active ? (
+                        <span className="inline-flex items-center gap-1 text-sm text-green-600">
+                          <CheckCircle className="h-4 w-4" />
+                          Active
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-sm text-destructive">
+                          <XCircle className="h-4 w-4" />
+                          Stopped
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-sm text-muted-foreground">
+                      {new Date(contact.created_at).toLocaleDateString()}
+                    </td>
+                    <td className="py-3 px-4">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" className="h-8 w-8">
+                            <MoreVertical className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onClick={() => handleToggleActive(contact)}>
+                            {contact.active ? "Mark as Stopped" : "Mark as Active"}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem 
+                            className="text-destructive"
+                            onClick={() => handleDeleteContact(contact.id)}
+                          >
+                            Delete Contact
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -296,18 +309,99 @@ export default function Contacts() {
         {/* Pagination */}
         <div className="flex items-center justify-between p-4 border-t border-border">
           <p className="text-sm text-muted-foreground">
-            Showing {filteredContacts.length} of {mockContacts.length} contacts
+            Showing {filteredContacts.length} of {contacts.length} contacts
           </p>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" disabled>
-              Previous
-            </Button>
-            <Button variant="outline" size="sm">
-              Next
-            </Button>
-          </div>
         </div>
       </div>
+
+      {/* Add Contact Dialog */}
+      <Dialog open={addDialogOpen} onOpenChange={setAddDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add New Contact</DialogTitle>
+            <DialogDescription>
+              Add a contact with country code (e.g., +91 for India)
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="name">Name</Label>
+              <Input
+                id="name"
+                placeholder="John Doe"
+                value={newContact.name}
+                onChange={(e) => setNewContact({ ...newContact, name: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="phone">Phone (with country code)</Label>
+              <Input
+                id="phone"
+                placeholder="+91 98765 43210"
+                value={newContact.phone}
+                onChange={(e) => setNewContact({ ...newContact, phone: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="group">Group</Label>
+              <Select
+                value={newContact.group_name}
+                onValueChange={(value) => setNewContact({ ...newContact, group_name: value })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {GROUPS.map((group) => (
+                    <SelectItem key={group} value={group}>{group}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAddDialogOpen(false)}>Cancel</Button>
+            <Button 
+              onClick={handleAddContact} 
+              disabled={addContact.isPending || !newContact.phone.trim()}
+              className="gradient-flame text-white"
+            >
+              {addContact.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Add Contact
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Import CSV Dialog */}
+      <Dialog open={importDialogOpen} onOpenChange={setImportDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Import Contacts from CSV</DialogTitle>
+            <DialogDescription>
+              Upload a CSV file with columns: phone (required), name, group
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-4">
+            <Input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv"
+              onChange={handleCSVImport}
+              disabled={importContacts.isPending}
+            />
+            {importContacts.isPending && (
+              <div className="flex items-center gap-2 mt-4 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Importing contacts...
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setImportDialogOpen(false)}>Cancel</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

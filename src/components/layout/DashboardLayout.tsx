@@ -1,5 +1,5 @@
 import { ReactNode, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
   Users,
@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/contexts/AuthContext";
 import shekinahLogo from "@/assets/shekinah-logo.png";
 
 interface NavItem {
@@ -25,7 +26,6 @@ const navItems: NavItem[] = [
   { icon: LayoutDashboard, label: "Dashboard", href: "/" },
   { icon: Users, label: "Contacts", href: "/contacts" },
   { icon: MessageSquare, label: "Messages", href: "/messages" },
-  { icon: Calendar, label: "Schedule", href: "/schedule" },
   { icon: BarChart3, label: "Analytics", href: "/analytics" },
   { icon: Settings, label: "Settings", href: "/settings" },
 ];
@@ -37,6 +37,16 @@ interface DashboardLayoutProps {
 export function DashboardLayout({ children }: DashboardLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, signOut } = useAuth();
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate("/login");
+  };
+
+  const userInitial = user?.email?.charAt(0).toUpperCase() || "A";
+  const userEmail = user?.email || "admin@shekinahtv.com";
 
   return (
     <div className="min-h-screen bg-background">
@@ -98,13 +108,17 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           <div className="p-4 border-t border-sidebar-border">
             <div className="flex items-center gap-3 px-2 py-2">
               <div className="h-9 w-9 rounded-full gradient-flame flex items-center justify-center">
-                <span className="text-sm font-bold text-white">A</span>
+                <span className="text-sm font-bold text-white">{userInitial}</span>
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-sidebar-foreground truncate">Admin</p>
-                <p className="text-xs text-sidebar-muted truncate">admin@shekinahtv.com</p>
+                <p className="text-xs text-sidebar-muted truncate">{userEmail}</p>
               </div>
-              <button className="text-sidebar-muted hover:text-sidebar-foreground transition-colors">
+              <button 
+                onClick={handleSignOut}
+                className="text-sidebar-muted hover:text-sidebar-foreground transition-colors"
+                title="Sign out"
+              >
                 <LogOut className="h-4 w-4" />
               </button>
             </div>
