@@ -17,40 +17,45 @@ interface SendRequest {
   mediaUrl?: string;
 }
 
+// WhatsApp API payload format for https://wa-api.shekinahtv.live
 interface WhatsAppPayload {
-  phone: string;
+  number: string;
   message: string;
-  type: "text" | "image" | "link";
-  mediaUrl?: string;
 }
 
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 1000;
+const WHATSAPP_API_URL = "https://wa-api.shekinahtv.live";
+
+// Strip phone to numbers only (no +, no spaces, no dashes)
+function cleanPhoneNumber(phone: string): string {
+  return phone.replace(/\D/g, "");
+}
 
 async function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function sendWithRetry(
-  engineUrl: string,
   payload: WhatsAppPayload
 ): Promise<{ success: boolean; error?: string }> {
   let lastError = "";
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const response = await fetch(`${engineUrl}/send`, {
+      const response = await fetch(`${WHATSAPP_API_URL}/send-text`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
 
-      if (response.ok) {
+      const responseData = await response.json().catch(() => ({}));
+
+      if (response.ok && responseData.success === true) {
         return { success: true };
       }
 
-      const errorText = await response.text();
-      lastError = `HTTP ${response.status}: ${errorText}`;
+      lastError = responseData.message || responseData.error || `HTTP ${response.status}`;
 
       // Don't retry on 4xx errors (client errors)
       if (response.status >= 400 && response.status < 500) {
@@ -65,7 +70,7 @@ async function sendWithRetry(
     }
   }
 
-  return { success: false, error: lastError };
+  return { success: false, error: `WhatsApp delivery failed: ${lastError}` };
 }
 
 Deno.serve(async (req) => {
@@ -74,11 +79,6 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const whatsappEngineUrl = Deno.env.get("WHATSAPP_ENGINE_URL");
-    if (!whatsappEngineUrl) {
-      throw new Error("WHATSAPP_ENGINE_URL is not configured");
-    }
-
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
@@ -126,14 +126,16 @@ Deno.serve(async (req) => {
     for (const contact of contacts) {
       const messageWithUnsubscribe = `${content}\n\nReply STOP to unsubscribe`;
 
+      // Clean phone number to numbers only
+      const cleanedPhone = cleanPhoneNumber(contact.phone);
+
       const payload: WhatsAppPayload = {
-        phone: contact.phone,
+        number: cleanedPhone,
         message: messageWithUnsubscribe,
-        type,
-        ...(mediaUrl && { mediaUrl }),
       };
 
-      const result = await sendWithRetry(whatsappEngineUrl, payload);
+      console.log(`Sending to ${cleanedPhone}...`);
+      const result = await sendWithRetry(payload);
 
       // Log the result
       await supabase.from("message_logs").insert({
@@ -147,8 +149,10 @@ Deno.serve(async (req) => {
 
       if (result.success) {
         sentCount++;
+        console.log(`✓ WhatsApp message sent to ${cleanedPhone}`);
       } else {
         failedCount++;
+        console.log(`✗ Failed: ${result.error}`);
       }
 
       results.push({
