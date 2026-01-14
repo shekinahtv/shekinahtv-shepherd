@@ -6,6 +6,8 @@ import {
   Users,
   Loader2,
   AlertTriangle,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,10 +17,16 @@ import { cn } from "@/lib/utils";
 import { useContacts } from "@/hooks/useContacts";
 import { useMessages } from "@/hooks/useMessages";
 import { useToast } from "@/hooks/use-toast";
+import { supabase } from "@/integrations/supabase/client";
 
 type MessageType = "text" | "image" | "link";
 
-const WHATSAPP_ENGINE_URL = import.meta.env.VITE_WHATSAPP_ENGINE_URL || "http://localhost:3001";
+interface SendResult {
+  contactId: string;
+  phone: string;
+  success: boolean;
+  error?: string;
+}
 
 export default function Messages() {
   const [message, setMessage] = useState("");
@@ -27,9 +35,10 @@ export default function Messages() {
   const [mediaUrl, setMediaUrl] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [sendProgress, setSendProgress] = useState({ sent: 0, failed: 0, total: 0 });
+  const [sendResults, setSendResults] = useState<SendResult[]>([]);
 
   const { contacts } = useContacts();
-  const { createMessage, updateMessageStatus, addMessageLog } = useMessages();
+  const { createMessage } = useMessages();
   const { toast } = useToast();
 
   // Get unique groups from contacts
@@ -46,9 +55,10 @@ export default function Messages() {
 
     setIsSending(true);
     setSendProgress({ sent: 0, failed: 0, total: targetContacts.length });
+    setSendResults([]);
 
     try {
-      // Create message record in database
+      // Create message record in database first
       const messageRecord = await createMessage.mutateAsync({
         content: message,
         message_type: messageType,
@@ -58,77 +68,39 @@ export default function Messages() {
         total_recipients: targetContacts.length,
       });
 
-      // Update status to sending
-      await updateMessageStatus.mutateAsync({
-        id: messageRecord.id,
-        status: "sending",
+      // Call edge function to send via WhatsApp engine
+      const { data, error } = await supabase.functions.invoke("send-whatsapp", {
+        body: {
+          messageId: messageRecord.id,
+          contacts: targetContacts.map((c) => ({ id: c.id, phone: c.phone })),
+          content: message,
+          type: messageType,
+          mediaUrl: mediaUrl || undefined,
+        },
       });
 
-      let sentCount = 0;
-      let failedCount = 0;
-
-      // Send to each contact via external WhatsApp engine
-      for (const contact of targetContacts) {
-        try {
-          const response = await fetch(`${WHATSAPP_ENGINE_URL}/api/messages/send-single`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              phone: contact.phone,
-              message: message + "\n\nReply STOP to unsubscribe",
-              type: messageType,
-              mediaUrl: mediaUrl || undefined,
-            }),
-          });
-
-          if (response.ok) {
-            sentCount++;
-            await addMessageLog.mutateAsync({
-              message_id: messageRecord.id,
-              contact_id: contact.id,
-              phone: contact.phone,
-              status: "sent",
-            });
-          } else {
-            failedCount++;
-            await addMessageLog.mutateAsync({
-              message_id: messageRecord.id,
-              contact_id: contact.id,
-              phone: contact.phone,
-              status: "failed",
-              error: "Failed to send",
-            });
-          }
-        } catch (error) {
-          failedCount++;
-          await addMessageLog.mutateAsync({
-            message_id: messageRecord.id,
-            contact_id: contact.id,
-            phone: contact.phone,
-            status: "failed",
-            error: error instanceof Error ? error.message : "Unknown error",
-          });
-        }
-
-        setSendProgress({ sent: sentCount, failed: failedCount, total: targetContacts.length });
+      if (error) {
+        throw new Error(error.message);
       }
 
-      // Update final status
-      await updateMessageStatus.mutateAsync({
-        id: messageRecord.id,
-        status: "completed",
-        sent_count: sentCount,
-        failed_count: failedCount,
+      const results = data.results as SendResult[];
+      setSendResults(results);
+      setSendProgress({
+        sent: data.sentCount,
+        failed: data.failedCount,
+        total: targetContacts.length,
       });
 
       toast({
         title: "Messages sent",
-        description: `${sentCount} sent, ${failedCount} failed`,
+        description: `${data.sentCount} sent, ${data.failedCount} failed`,
       });
 
-      // Reset form
-      setMessage("");
-      setMediaUrl("");
+      // Reset form on success
+      if (data.failedCount === 0) {
+        setMessage("");
+        setMediaUrl("");
+      }
     } catch (error) {
       toast({
         title: "Failed to send messages",
@@ -213,18 +185,44 @@ export default function Messages() {
             <span className="text-sm">"Reply STOP to unsubscribe" will be added automatically</span>
           </div>
 
-          {/* Send Progress */}
-          {isSending && (
-            <div className="mb-4 p-4 rounded-lg border border-border bg-muted/50">
-              <div className="flex items-center gap-2 mb-2">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span className="text-sm font-medium">Sending messages...</span>
-              </div>
-              <div className="flex gap-4 text-sm">
+          {/* Send Progress & Results */}
+          {(isSending || sendResults.length > 0) && (
+            <div className="mb-4 p-4 rounded-lg border border-border bg-muted/50 max-h-48 overflow-y-auto">
+              {isSending && (
+                <div className="flex items-center gap-2 mb-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span className="text-sm font-medium">Sending messages...</span>
+                </div>
+              )}
+              <div className="flex gap-4 text-sm mb-3">
                 <span className="text-green-600">✓ {sendProgress.sent} sent</span>
                 <span className="text-destructive">✗ {sendProgress.failed} failed</span>
                 <span className="text-muted-foreground">of {sendProgress.total} total</span>
               </div>
+              {sendResults.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground mb-2">Delivery Status:</p>
+                  {sendResults.map((result) => (
+                    <div
+                      key={result.contactId}
+                      className={cn(
+                        "flex items-center gap-2 text-xs p-1.5 rounded",
+                        result.success ? "bg-green-500/10" : "bg-destructive/10"
+                      )}
+                    >
+                      {result.success ? (
+                        <CheckCircle2 className="h-3 w-3 text-green-600" />
+                      ) : (
+                        <XCircle className="h-3 w-3 text-destructive" />
+                      )}
+                      <span className="font-mono">{result.phone}</span>
+                      {result.error && (
+                        <span className="text-destructive truncate">- {result.error}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
