@@ -92,6 +92,39 @@ export type Database = {
           },
         ]
       }
+      message_templates: {
+        Row: {
+          category: string
+          content: string
+          created_at: string
+          created_by: string | null
+          id: string
+          language: string
+          name: string
+          updated_at: string
+        }
+        Insert: {
+          category?: string
+          content: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          language?: string
+          name: string
+          updated_at?: string
+        }
+        Update: {
+          category?: string
+          content?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          language?: string
+          name?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       messages: {
         Row: {
           completed_at: string | null
@@ -102,6 +135,7 @@ export type Database = {
           id: string
           media_url: string | null
           message_type: string
+          scheduled_for: string | null
           sent_count: number | null
           status: string
           target_all: boolean | null
@@ -117,6 +151,7 @@ export type Database = {
           id?: string
           media_url?: string | null
           message_type?: string
+          scheduled_for?: string | null
           sent_count?: number | null
           status?: string
           target_all?: boolean | null
@@ -132,6 +167,7 @@ export type Database = {
           id?: string
           media_url?: string | null
           message_type?: string
+          scheduled_for?: string | null
           sent_count?: number | null
           status?: string
           target_all?: boolean | null

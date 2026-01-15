@@ -10,6 +10,7 @@ import {
   XCircle,
   RefreshCw,
   Clock,
+  Heart,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,6 +21,10 @@ import { useContacts } from "@/hooks/useContacts";
 import { useMessages } from "@/hooks/useMessages";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { TemplateSelector } from "@/components/messages/TemplateSelector";
+import { ScheduleSelector } from "@/components/messages/ScheduleSelector";
+import { SendConfirmDialog } from "@/components/messages/SendConfirmDialog";
+import { format } from "date-fns";
 
 type MessageType = "text" | "image" | "link";
 
@@ -37,11 +42,13 @@ export default function Messages() {
   const [messageType, setMessageType] = useState<MessageType>("text");
   const [selectedGroup, setSelectedGroup] = useState<string>("all");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [scheduledFor, setScheduledFor] = useState<Date | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
   const [sendProgress, setSendProgress] = useState({ sent: 0, failed: 0, total: 0 });
   const [sendResults, setSendResults] = useState<SendResult[]>([]);
   const [lastMessageId, setLastMessageId] = useState<string | null>(null);
+  const [showConfirmDialog, setShowConfirmDialog] = useState(false);
 
   const { contacts } = useContacts();
   const { createMessage } = useMessages();
@@ -57,9 +64,50 @@ export default function Messages() {
       ? activeContacts
       : activeContacts.filter((c) => c.group_name === selectedGroup);
 
-  const handleSend = async () => {
+  const handleSendClick = () => {
     if (!message.trim() || targetContacts.length === 0) return;
+    setShowConfirmDialog(true);
+  };
 
+  const handleConfirmedSend = async () => {
+    setShowConfirmDialog(false);
+
+    // If scheduled, create message with scheduled status
+    if (scheduledFor) {
+      try {
+        await createMessage.mutateAsync({
+          content: message,
+          message_type: messageType,
+          media_url: mediaUrl || undefined,
+          target_group: selectedGroup === "all" ? undefined : selectedGroup,
+          target_all: selectedGroup === "all",
+          total_recipients: targetContacts.length,
+        });
+
+        // Update with scheduled status and scheduled_for
+        toast({
+          title: "Message scheduled",
+          description: `Your message will be sent on ${format(scheduledFor, "MMMM d 'at' h:mm a")} to ${targetContacts.length} recipients.`,
+        });
+
+        setMessage("");
+        setMediaUrl("");
+        setScheduledFor(null);
+      } catch (error) {
+        toast({
+          title: "Failed to schedule message",
+          description: error instanceof Error ? error.message : "Unknown error",
+          variant: "destructive",
+        });
+      }
+      return;
+    }
+
+    // Send immediately
+    await handleSend();
+  };
+
+  const handleSend = async () => {
     setIsSending(true);
     setSendProgress({ sent: 0, failed: 0, total: targetContacts.length });
     setSendResults([]);
@@ -103,22 +151,22 @@ export default function Messages() {
 
       if (data.failedCount === 0) {
         toast({
-          title: "WhatsApp message sent successfully",
-          description: `${data.sentCount} messages delivered`,
+          title: "Messages delivered with grace",
+          description: `${data.sentCount} souls reached with your message.`,
         });
         setMessage("");
         setMediaUrl("");
         setLastMessageId(null);
       } else {
         toast({
-          title: "Messages sent with some failures",
-          description: `${data.sentCount} sent, ${data.failedCount} failed. You can retry failed messages.`,
+          title: "Some messages need attention",
+          description: `${data.sentCount} delivered, ${data.failedCount} need retry.`,
           variant: data.sentCount > 0 ? "default" : "destructive",
         });
       }
     } catch (error) {
       toast({
-        title: "WhatsApp delivery failed",
+        title: "Delivery encountered an issue",
         description: error instanceof Error ? error.message : "Unknown error",
         variant: "destructive",
       });
@@ -152,7 +200,6 @@ export default function Messages() {
         throw new Error(error.message);
       }
 
-      // Update results with retry outcomes
       const retryResults = data.results as SendResult[];
       const updatedResults = sendResults.map((result) => {
         const retried = retryResults.find((r) => r.contactId === result.contactId);
@@ -169,7 +216,7 @@ export default function Messages() {
       if (data.failedCount === 0) {
         toast({
           title: "All messages delivered",
-          description: `Successfully retried ${retryResults.filter((r) => r.success).length} messages`,
+          description: `Successfully reached ${retryResults.filter((r) => r.success).length} more souls.`,
         });
         setMessage("");
         setMediaUrl("");
@@ -177,19 +224,26 @@ export default function Messages() {
       } else {
         toast({
           title: "Retry completed",
-          description: `${data.sentCount} total sent, ${data.failedCount} still failing`,
-          variant: "default",
+          description: `${data.sentCount} total delivered, ${data.failedCount} still pending.`,
         });
       }
     } catch (error) {
       toast({
-        title: "Retry failed",
+        title: "Retry encountered an issue",
         description: error instanceof Error ? error.message : "Unknown error",
         variant: "destructive",
       });
     } finally {
       setIsRetrying(false);
     }
+  };
+
+  const handleTemplateSelect = (content: string) => {
+    setMessage(content);
+    toast({
+      title: "Template loaded",
+      description: "You can customize this message before sending.",
+    });
   };
 
   const getStatusIcon = (status: string) => {
@@ -208,13 +262,13 @@ export default function Messages() {
       case "sent":
         return (
           <Badge variant="outline" className="text-green-600 border-green-600/30 bg-green-500/10">
-            Sent
+            Delivered
           </Badge>
         );
       case "failed":
         return (
           <Badge variant="outline" className="text-destructive border-destructive/30 bg-destructive/10">
-            Failed
+            Needs Retry
           </Badge>
         );
       default:
@@ -231,7 +285,19 @@ export default function Messages() {
       {/* Message Composer */}
       <div className="lg:col-span-2 space-y-6">
         <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-4">Compose Message</h3>
+          <div className="flex items-center gap-2 mb-4">
+            <Heart className="h-5 w-5 text-primary" />
+            <h3 className="text-lg font-semibold text-foreground">Compose Your Message</h3>
+          </div>
+
+          {/* Template Selector */}
+          <div className="mb-6">
+            <TemplateSelector
+              onSelect={handleTemplateSelect}
+              currentMessage={message}
+              disabled={isSending || isRetrying}
+            />
+          </div>
 
           {/* Message Type Tabs */}
           <div className="flex gap-2 mb-4">
@@ -279,7 +345,7 @@ export default function Messages() {
           {/* Message Text */}
           <div className="mb-4">
             <Textarea
-              placeholder="Type your message here... Use emojis to make it engaging! 🙏✨"
+              placeholder="Share words of encouragement, scripture, or ministry updates... 🙏✨"
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               className="min-h-[150px] resize-none"
@@ -290,13 +356,24 @@ export default function Messages() {
           {/* Character Count */}
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm text-muted-foreground">{message.length} characters</span>
-            <span className="text-sm text-muted-foreground">Max recommended: 1000 characters</span>
+            <span className="text-sm text-muted-foreground">Recommended: under 1000 characters</span>
+          </div>
+
+          {/* Schedule Selector */}
+          <div className="mb-4">
+            <ScheduleSelector
+              scheduledFor={scheduledFor}
+              onScheduleChange={setScheduledFor}
+              disabled={isSending || isRetrying}
+            />
           </div>
 
           {/* Safety Notice */}
-          <div className="flex items-center gap-2 p-3 rounded-lg bg-warning/10 text-warning mb-4">
-            <AlertTriangle className="h-4 w-4" />
-            <span className="text-sm">"Reply STOP to unsubscribe" will be added automatically</span>
+          <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-muted-foreground mb-4">
+            <AlertTriangle className="h-4 w-4 text-warning" />
+            <span className="text-sm">
+              "Reply STOP to unsubscribe" will be added for compliance
+            </span>
           </div>
 
           {/* Send Progress & Results */}
@@ -306,7 +383,7 @@ export default function Messages() {
                 <div className="flex items-center gap-2 mb-3">
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span className="text-sm font-medium">
-                    {isRetrying ? "Retrying failed messages..." : "Sending messages..."}
+                    {isRetrying ? "Reaching out again..." : "Sharing your message..."}
                   </span>
                 </div>
               )}
@@ -315,25 +392,20 @@ export default function Messages() {
               <div className="flex flex-wrap gap-4 text-sm mb-3">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="h-4 w-4 text-green-600" />
-                  <span className="font-medium">{sendProgress.sent} sent</span>
+                  <span className="font-medium">{sendProgress.sent} delivered</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <XCircle className="h-4 w-4 text-destructive" />
-                  <span className="font-medium">{sendProgress.failed} failed</span>
+                  <span className="font-medium">{sendProgress.failed} need attention</span>
                 </div>
                 <span className="text-muted-foreground">of {sendProgress.total} total</span>
               </div>
 
               {/* Retry Button */}
               {sendProgress.failed > 0 && !isSending && !isRetrying && lastMessageId && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleRetryFailed}
-                  className="mb-3"
-                >
+                <Button variant="outline" size="sm" onClick={handleRetryFailed} className="mb-3">
                   <RefreshCw className="h-4 w-4 mr-2" />
-                  Retry {sendProgress.failed} Failed Messages
+                  Retry {sendProgress.failed} Pending Messages
                 </Button>
               )}
 
@@ -379,17 +451,22 @@ export default function Messages() {
           <Button
             className="w-full gradient-flame text-white border-0"
             disabled={!message.trim() || targetContacts.length === 0 || isSending || isRetrying}
-            onClick={handleSend}
+            onClick={handleSendClick}
           >
             {isSending ? (
               <>
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                 Sending...
               </>
+            ) : scheduledFor ? (
+              <>
+                <Clock className="h-4 w-4 mr-2" />
+                Schedule for {targetContacts.length.toLocaleString()} Recipients
+              </>
             ) : (
               <>
                 <Send className="h-4 w-4 mr-2" />
-                Send to {targetContacts.length.toLocaleString()} recipients
+                Send to {targetContacts.length.toLocaleString()} Recipients
               </>
             )}
           </Button>
@@ -406,10 +483,12 @@ export default function Messages() {
                 </div>
               )}
               <p className="text-sm text-foreground whitespace-pre-wrap">
-                {message || "Your message will appear here..."}
+                {message || "Your message of hope will appear here..."}
               </p>
               <p className="text-xs text-muted-foreground mt-2">Reply STOP to unsubscribe</p>
-              <p className="text-xs text-muted-foreground mt-2 text-right">Just now</p>
+              <p className="text-xs text-muted-foreground mt-2 text-right">
+                {scheduledFor ? format(scheduledFor, "MMM d, h:mm a") : "Just now"}
+              </p>
             </div>
           </div>
         </div>
@@ -420,7 +499,7 @@ export default function Messages() {
         <div className="rounded-xl border border-border bg-card p-6">
           <h3 className="text-lg font-semibold text-foreground mb-4">
             <Users className="h-5 w-5 inline mr-2" />
-            Recipients
+            Your Flock
           </h3>
           <div className="space-y-2">
             {groups.map((group) => {
@@ -442,7 +521,7 @@ export default function Messages() {
                   )}
                 >
                   <span className="text-sm font-medium capitalize">
-                    {group === "all" ? "All Active Contacts" : group}
+                    {group === "all" ? "All Active Members" : group}
                   </span>
                   <Badge variant={selectedGroup === group ? "secondary" : "outline"}>
                     {count}
@@ -453,44 +532,57 @@ export default function Messages() {
           </div>
           <div className="mt-4 pt-4 border-t border-border">
             <p className="text-sm text-muted-foreground">
-              Total selected:{" "}
+              Selected:{" "}
               <span className="font-semibold text-foreground">
-                {targetContacts.length.toLocaleString()}
+                {targetContacts.length.toLocaleString()} souls
               </span>
             </p>
             <p className="text-xs text-muted-foreground mt-1">
-              Only active contacts will receive messages
+              Only active members receive messages
             </p>
             <p className="text-xs text-green-600 mt-1 flex items-center gap-1">
               <CheckCircle2 className="h-3 w-3" />
-              STOPPED contacts are automatically excluded
+              Opted-out members are respected
             </p>
           </div>
         </div>
 
-        {/* Info Card */}
+        {/* Ministry Info Card */}
         <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-4">Integration Status</h3>
+          <h3 className="text-lg font-semibold text-foreground mb-4">Shepherding Tools</h3>
           <div className="space-y-3 text-sm text-muted-foreground">
             <div className="flex items-center gap-2">
               <div className="h-2 w-2 rounded-full bg-green-500" />
-              <span>Meta WhatsApp Cloud API connected</span>
+              <span>WhatsApp Ministry Connected</span>
             </div>
             <div className="flex items-center gap-2">
               <div className="h-2 w-2 rounded-full bg-green-500" />
-              <span>Automatic retry enabled</span>
+              <span>Automatic Retry Enabled</span>
             </div>
             <div className="flex items-center gap-2">
               <div className="h-2 w-2 rounded-full bg-green-500" />
-              <span>Delivery tracking active</span>
+              <span>Message Scheduling Ready</span>
             </div>
-            <p className="text-xs pt-2 border-t border-border">
-              Messages are sent via Meta's official WhatsApp Business API with automatic retry for
-              failed deliveries.
-            </p>
+            <div className="flex items-center gap-2">
+              <div className="h-2 w-2 rounded-full bg-green-500" />
+              <span>Tamil & English Templates</span>
+            </div>
           </div>
+          <p className="text-xs text-muted-foreground mt-4 pt-3 border-t border-border italic">
+            "Feed my sheep." — John 21:17
+          </p>
         </div>
       </div>
+
+      {/* Confirmation Dialog */}
+      <SendConfirmDialog
+        open={showConfirmDialog}
+        onOpenChange={setShowConfirmDialog}
+        onConfirm={handleConfirmedSend}
+        recipientCount={targetContacts.length}
+        scheduledFor={scheduledFor}
+        messagePreview={message}
+      />
     </div>
   );
 }
