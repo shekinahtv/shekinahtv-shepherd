@@ -1,4 +1,1 @@
 project_id = "zxrtgbswcwiyjnzdvajp"
-
-[functions.send-whatsapp]
-verify_jwt = false
