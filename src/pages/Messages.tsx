@@ -4,8 +4,10 @@ import {
   Image,
   Link2,
   Users,
+  Loader2,
   AlertTriangle,
-  Info,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,16 +15,31 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useContacts } from "@/hooks/useContacts";
+import { useMessages } from "@/hooks/useMessages";
+import { useToast } from "@/hooks/use-toast";
+import { supabase } from "@/integrations/supabase/client";
 
 type MessageType = "text" | "image" | "link";
+
+interface SendResult {
+  contactId: string;
+  phone: string;
+  success: boolean;
+  error?: string;
+}
 
 export default function Messages() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<MessageType>("text");
   const [selectedGroup, setSelectedGroup] = useState<string>("all");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [isSending, setIsSending] = useState(false);
+  const [sendProgress, setSendProgress] = useState({ sent: 0, failed: 0, total: 0 });
+  const [sendResults, setSendResults] = useState<SendResult[]>([]);
 
   const { contacts } = useContacts();
+  const { createMessage } = useMessages();
+  const { toast } = useToast();
 
   // Get unique groups from contacts
   const groups = ["all", ...new Set(contacts.map((c) => c.group_name))];
@@ -32,6 +49,72 @@ export default function Messages() {
   const targetContacts = selectedGroup === "all" 
     ? activeContacts 
     : activeContacts.filter((c) => c.group_name === selectedGroup);
+
+  const handleSend = async () => {
+    if (!message.trim() || targetContacts.length === 0) return;
+
+    setIsSending(true);
+    setSendProgress({ sent: 0, failed: 0, total: targetContacts.length });
+    setSendResults([]);
+
+    try {
+      // Create message record in database first
+      const messageRecord = await createMessage.mutateAsync({
+        content: message,
+        message_type: messageType,
+        media_url: mediaUrl || undefined,
+        target_group: selectedGroup === "all" ? undefined : selectedGroup,
+        target_all: selectedGroup === "all",
+        total_recipients: targetContacts.length,
+      });
+
+      // Call edge function to send via Meta WhatsApp Cloud API
+      const { data, error } = await supabase.functions.invoke("send-whatsapp", {
+        body: {
+          messageId: messageRecord.id,
+          contacts: targetContacts.map((c) => ({ id: c.id, phone: c.phone })),
+          content: message,
+          type: messageType,
+          mediaUrl: mediaUrl || undefined,
+        },
+      });
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const results = data.results as SendResult[];
+      setSendResults(results);
+      setSendProgress({
+        sent: data.sentCount,
+        failed: data.failedCount,
+        total: targetContacts.length,
+      });
+
+      if (data.failedCount === 0) {
+        toast({
+          title: "WhatsApp message sent successfully",
+          description: `${data.sentCount} messages delivered`,
+        });
+        setMessage("");
+        setMediaUrl("");
+      } else {
+        toast({
+          title: "Messages sent with some failures",
+          description: `${data.sentCount} sent, ${data.failedCount} failed`,
+          variant: data.sentCount > 0 ? "default" : "destructive",
+        });
+      }
+    } catch (error) {
+      toast({
+        title: "WhatsApp delivery failed",
+        description: error instanceof Error ? error.message : "Unknown error",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSending(false);
+    }
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -50,6 +133,7 @@ export default function Messages() {
               <button
                 key={item.type}
                 onClick={() => setMessageType(item.type as MessageType)}
+                disabled={isSending}
                 className={cn(
                   "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all",
                   messageType === item.type
@@ -77,6 +161,7 @@ export default function Messages() {
                 }
                 value={mediaUrl}
                 onChange={(e) => setMediaUrl(e.target.value)}
+                disabled={isSending}
               />
             </div>
           )}
@@ -88,6 +173,7 @@ export default function Messages() {
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               className="min-h-[150px] resize-none"
+              disabled={isSending}
             />
           </div>
 
@@ -103,19 +189,64 @@ export default function Messages() {
             <span className="text-sm">"Reply STOP to unsubscribe" will be added automatically</span>
           </div>
 
-          {/* Integration Notice */}
-          <div className="flex items-center gap-2 p-3 rounded-lg bg-primary/10 text-primary mb-4">
-            <Info className="h-4 w-4" />
-            <span className="text-sm">WhatsApp integration not configured. Connect a WhatsApp provider to send messages.</span>
-          </div>
+          {/* Send Progress & Results */}
+          {(isSending || sendResults.length > 0) && (
+            <div className="mb-4 p-4 rounded-lg border border-border bg-muted/50 max-h-48 overflow-y-auto">
+              {isSending && (
+                <div className="flex items-center gap-2 mb-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span className="text-sm font-medium">Sending messages...</span>
+                </div>
+              )}
+              <div className="flex gap-4 text-sm mb-3">
+                <span className="text-green-600">✓ {sendProgress.sent} sent</span>
+                <span className="text-destructive">✗ {sendProgress.failed} failed</span>
+                <span className="text-muted-foreground">of {sendProgress.total} total</span>
+              </div>
+              {sendResults.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground mb-2">Delivery Status:</p>
+                  {sendResults.map((result) => (
+                    <div
+                      key={result.contactId}
+                      className={cn(
+                        "flex items-center gap-2 text-xs p-1.5 rounded",
+                        result.success ? "bg-green-500/10" : "bg-destructive/10"
+                      )}
+                    >
+                      {result.success ? (
+                        <CheckCircle2 className="h-3 w-3 text-green-600" />
+                      ) : (
+                        <XCircle className="h-3 w-3 text-destructive" />
+                      )}
+                      <span className="font-mono">{result.phone}</span>
+                      {result.error && (
+                        <span className="text-destructive truncate">- {result.error}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-          {/* Action Button - Disabled until integration is configured */}
+          {/* Action Button */}
           <Button
             className="w-full gradient-flame text-white border-0"
-            disabled={true}
+            disabled={!message.trim() || targetContacts.length === 0 || isSending}
+            onClick={handleSend}
           >
-            <Send className="h-4 w-4 mr-2" />
-            Send to {targetContacts.length.toLocaleString()} recipients
+            {isSending ? (
+              <>
+                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                Sending...
+              </>
+            ) : (
+              <>
+                <Send className="h-4 w-4 mr-2" />
+                Send to {targetContacts.length.toLocaleString()} recipients
+              </>
+            )}
           </Button>
         </div>
 
@@ -156,6 +287,7 @@ export default function Messages() {
                 <button
                   key={group}
                   onClick={() => setSelectedGroup(group)}
+                  disabled={isSending}
                   className={cn(
                     "w-full flex items-center justify-between p-3 rounded-lg text-left transition-all",
                     selectedGroup === group
@@ -191,11 +323,11 @@ export default function Messages() {
           <h3 className="text-lg font-semibold text-foreground mb-4">Integration Status</h3>
           <div className="space-y-3 text-sm text-muted-foreground">
             <div className="flex items-center gap-2">
-              <div className="h-2 w-2 rounded-full bg-yellow-500" />
-              <span>WhatsApp provider not connected</span>
+              <div className="h-2 w-2 rounded-full bg-green-500" />
+              <span>Meta WhatsApp Cloud API connected</span>
             </div>
             <p className="text-xs">
-              Configure WhatsApp Cloud API (Meta) to enable message sending.
+              Messages are sent via Meta's official WhatsApp Business API.
             </p>
           </div>
         </div>
