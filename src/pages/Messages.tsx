@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   XCircle,
+  RefreshCw,
+  Clock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -26,6 +28,8 @@ interface SendResult {
   phone: string;
   success: boolean;
   error?: string;
+  status: "pending" | "sent" | "failed";
+  retried?: boolean;
 }
 
 export default function Messages() {
@@ -34,8 +38,10 @@ export default function Messages() {
   const [selectedGroup, setSelectedGroup] = useState<string>("all");
   const [mediaUrl, setMediaUrl] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
   const [sendProgress, setSendProgress] = useState({ sent: 0, failed: 0, total: 0 });
   const [sendResults, setSendResults] = useState<SendResult[]>([]);
+  const [lastMessageId, setLastMessageId] = useState<string | null>(null);
 
   const { contacts } = useContacts();
   const { createMessage } = useMessages();
@@ -43,12 +49,13 @@ export default function Messages() {
 
   // Get unique groups from contacts
   const groups = ["all", ...new Set(contacts.map((c) => c.group_name))];
-  
-  // Filter active contacts by selected group
-  const activeContacts = contacts.filter((c) => c.active);
-  const targetContacts = selectedGroup === "all" 
-    ? activeContacts 
-    : activeContacts.filter((c) => c.group_name === selectedGroup);
+
+  // Filter ONLY active contacts - STOPPED contacts (active=false) are always excluded
+  const activeContacts = contacts.filter((c) => c.active === true);
+  const targetContacts =
+    selectedGroup === "all"
+      ? activeContacts
+      : activeContacts.filter((c) => c.group_name === selectedGroup);
 
   const handleSend = async () => {
     if (!message.trim() || targetContacts.length === 0) return;
@@ -56,6 +63,7 @@ export default function Messages() {
     setIsSending(true);
     setSendProgress({ sent: 0, failed: 0, total: targetContacts.length });
     setSendResults([]);
+    setLastMessageId(null);
 
     try {
       // Create message record in database first
@@ -67,6 +75,8 @@ export default function Messages() {
         target_all: selectedGroup === "all",
         total_recipients: targetContacts.length,
       });
+
+      setLastMessageId(messageRecord.id);
 
       // Call edge function to send via Meta WhatsApp Cloud API
       const { data, error } = await supabase.functions.invoke("send-whatsapp", {
@@ -98,10 +108,11 @@ export default function Messages() {
         });
         setMessage("");
         setMediaUrl("");
+        setLastMessageId(null);
       } else {
         toast({
           title: "Messages sent with some failures",
-          description: `${data.sentCount} sent, ${data.failedCount} failed`,
+          description: `${data.sentCount} sent, ${data.failedCount} failed. You can retry failed messages.`,
           variant: data.sentCount > 0 ? "default" : "destructive",
         });
       }
@@ -113,6 +124,105 @@ export default function Messages() {
       });
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const handleRetryFailed = async () => {
+    if (!lastMessageId || sendProgress.failed === 0) return;
+
+    setIsRetrying(true);
+
+    try {
+      const failedContacts = sendResults
+        .filter((r) => r.status === "failed")
+        .map((r) => ({ id: r.contactId, phone: r.phone }));
+
+      const { data, error } = await supabase.functions.invoke("send-whatsapp", {
+        body: {
+          messageId: lastMessageId,
+          contacts: failedContacts,
+          content: message,
+          type: messageType,
+          mediaUrl: mediaUrl || undefined,
+          retryFailedOnly: true,
+        },
+      });
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      // Update results with retry outcomes
+      const retryResults = data.results as SendResult[];
+      const updatedResults = sendResults.map((result) => {
+        const retried = retryResults.find((r) => r.contactId === result.contactId);
+        return retried || result;
+      });
+
+      setSendResults(updatedResults);
+      setSendProgress({
+        sent: data.sentCount,
+        failed: data.failedCount,
+        total: sendProgress.total,
+      });
+
+      if (data.failedCount === 0) {
+        toast({
+          title: "All messages delivered",
+          description: `Successfully retried ${retryResults.filter((r) => r.success).length} messages`,
+        });
+        setMessage("");
+        setMediaUrl("");
+        setLastMessageId(null);
+      } else {
+        toast({
+          title: "Retry completed",
+          description: `${data.sentCount} total sent, ${data.failedCount} still failing`,
+          variant: "default",
+        });
+      }
+    } catch (error) {
+      toast({
+        title: "Retry failed",
+        description: error instanceof Error ? error.message : "Unknown error",
+        variant: "destructive",
+      });
+    } finally {
+      setIsRetrying(false);
+    }
+  };
+
+  const getStatusIcon = (status: string) => {
+    switch (status) {
+      case "sent":
+        return <CheckCircle2 className="h-3 w-3 text-green-600" />;
+      case "failed":
+        return <XCircle className="h-3 w-3 text-destructive" />;
+      default:
+        return <Clock className="h-3 w-3 text-muted-foreground" />;
+    }
+  };
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case "sent":
+        return (
+          <Badge variant="outline" className="text-green-600 border-green-600/30 bg-green-500/10">
+            Sent
+          </Badge>
+        );
+      case "failed":
+        return (
+          <Badge variant="outline" className="text-destructive border-destructive/30 bg-destructive/10">
+            Failed
+          </Badge>
+        );
+      default:
+        return (
+          <Badge variant="outline" className="text-muted-foreground">
+            Pending
+          </Badge>
+        );
     }
   };
 
@@ -133,7 +243,7 @@ export default function Messages() {
               <button
                 key={item.type}
                 onClick={() => setMessageType(item.type as MessageType)}
-                disabled={isSending}
+                disabled={isSending || isRetrying}
                 className={cn(
                   "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all",
                   messageType === item.type
@@ -161,7 +271,7 @@ export default function Messages() {
                 }
                 value={mediaUrl}
                 onChange={(e) => setMediaUrl(e.target.value)}
-                disabled={isSending}
+                disabled={isSending || isRetrying}
               />
             </div>
           )}
@@ -173,7 +283,7 @@ export default function Messages() {
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               className="min-h-[150px] resize-none"
-              disabled={isSending}
+              disabled={isSending || isRetrying}
             />
           </div>
 
@@ -190,41 +300,76 @@ export default function Messages() {
           </div>
 
           {/* Send Progress & Results */}
-          {(isSending || sendResults.length > 0) && (
-            <div className="mb-4 p-4 rounded-lg border border-border bg-muted/50 max-h-48 overflow-y-auto">
-              {isSending && (
-                <div className="flex items-center gap-2 mb-2">
+          {(isSending || isRetrying || sendResults.length > 0) && (
+            <div className="mb-4 p-4 rounded-lg border border-border bg-muted/50">
+              {(isSending || isRetrying) && (
+                <div className="flex items-center gap-2 mb-3">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  <span className="text-sm font-medium">Sending messages...</span>
+                  <span className="text-sm font-medium">
+                    {isRetrying ? "Retrying failed messages..." : "Sending messages..."}
+                  </span>
                 </div>
               )}
-              <div className="flex gap-4 text-sm mb-3">
-                <span className="text-green-600">✓ {sendProgress.sent} sent</span>
-                <span className="text-destructive">✗ {sendProgress.failed} failed</span>
+
+              {/* Status Summary */}
+              <div className="flex flex-wrap gap-4 text-sm mb-3">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-green-600" />
+                  <span className="font-medium">{sendProgress.sent} sent</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <XCircle className="h-4 w-4 text-destructive" />
+                  <span className="font-medium">{sendProgress.failed} failed</span>
+                </div>
                 <span className="text-muted-foreground">of {sendProgress.total} total</span>
               </div>
+
+              {/* Retry Button */}
+              {sendProgress.failed > 0 && !isSending && !isRetrying && lastMessageId && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleRetryFailed}
+                  className="mb-3"
+                >
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  Retry {sendProgress.failed} Failed Messages
+                </Button>
+              )}
+
+              {/* Delivery Details */}
               {sendResults.length > 0 && (
-                <div className="space-y-1">
+                <div className="max-h-40 overflow-y-auto">
                   <p className="text-xs font-medium text-muted-foreground mb-2">Delivery Status:</p>
-                  {sendResults.map((result) => (
-                    <div
-                      key={result.contactId}
-                      className={cn(
-                        "flex items-center gap-2 text-xs p-1.5 rounded",
-                        result.success ? "bg-green-500/10" : "bg-destructive/10"
-                      )}
-                    >
-                      {result.success ? (
-                        <CheckCircle2 className="h-3 w-3 text-green-600" />
-                      ) : (
-                        <XCircle className="h-3 w-3 text-destructive" />
-                      )}
-                      <span className="font-mono">{result.phone}</span>
-                      {result.error && (
-                        <span className="text-destructive truncate">- {result.error}</span>
-                      )}
-                    </div>
-                  ))}
+                  <div className="space-y-1">
+                    {sendResults.map((result) => (
+                      <div
+                        key={result.contactId}
+                        className={cn(
+                          "flex items-center gap-2 text-xs p-2 rounded",
+                          result.status === "sent"
+                            ? "bg-green-500/10"
+                            : result.status === "failed"
+                            ? "bg-destructive/10"
+                            : "bg-muted"
+                        )}
+                      >
+                        {getStatusIcon(result.status)}
+                        <span className="font-mono flex-shrink-0">{result.phone}</span>
+                        {getStatusBadge(result.status)}
+                        {result.retried && (
+                          <Badge variant="outline" className="text-xs">
+                            Retried
+                          </Badge>
+                        )}
+                        {result.error && (
+                          <span className="text-destructive truncate ml-auto" title={result.error}>
+                            {result.error}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -233,7 +378,7 @@ export default function Messages() {
           {/* Action Button */}
           <Button
             className="w-full gradient-flame text-white border-0"
-            disabled={!message.trim() || targetContacts.length === 0 || isSending}
+            disabled={!message.trim() || targetContacts.length === 0 || isSending || isRetrying}
             onClick={handleSend}
           >
             {isSending ? (
@@ -279,15 +424,16 @@ export default function Messages() {
           </h3>
           <div className="space-y-2">
             {groups.map((group) => {
-              const count = group === "all" 
-                ? activeContacts.length 
-                : activeContacts.filter((c) => c.group_name === group).length;
-              
+              const count =
+                group === "all"
+                  ? activeContacts.length
+                  : activeContacts.filter((c) => c.group_name === group).length;
+
               return (
                 <button
                   key={group}
                   onClick={() => setSelectedGroup(group)}
-                  disabled={isSending}
+                  disabled={isSending || isRetrying}
                   className={cn(
                     "w-full flex items-center justify-between p-3 rounded-lg text-left transition-all",
                     selectedGroup === group
@@ -315,6 +461,10 @@ export default function Messages() {
             <p className="text-xs text-muted-foreground mt-1">
               Only active contacts will receive messages
             </p>
+            <p className="text-xs text-green-600 mt-1 flex items-center gap-1">
+              <CheckCircle2 className="h-3 w-3" />
+              STOPPED contacts are automatically excluded
+            </p>
           </div>
         </div>
 
@@ -326,8 +476,17 @@ export default function Messages() {
               <div className="h-2 w-2 rounded-full bg-green-500" />
               <span>Meta WhatsApp Cloud API connected</span>
             </div>
-            <p className="text-xs">
-              Messages are sent via Meta's official WhatsApp Business API.
+            <div className="flex items-center gap-2">
+              <div className="h-2 w-2 rounded-full bg-green-500" />
+              <span>Automatic retry enabled</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="h-2 w-2 rounded-full bg-green-500" />
+              <span>Delivery tracking active</span>
+            </div>
+            <p className="text-xs pt-2 border-t border-border">
+              Messages are sent via Meta's official WhatsApp Business API with automatic retry for
+              failed deliveries.
             </p>
           </div>
         </div>

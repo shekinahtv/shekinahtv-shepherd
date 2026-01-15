@@ -15,21 +15,29 @@ interface SendRequest {
   content: string;
   type: "text" | "image" | "link";
   mediaUrl?: string;
+  retryFailedOnly?: boolean;
 }
 
 const META_API_BASE = "https://graph.facebook.com/v22.0";
 const PHONE_NUMBER_ID = "999253879931638";
+const MAX_RETRIES = 2;
+const RETRY_DELAY_MS = 1000;
 
 // Strip phone to digits only (no +, no spaces, no dashes)
 function cleanPhoneNumber(phone: string): string {
   return phone.replace(/\D/g, "");
 }
 
+async function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function sendWhatsAppMessage(
   phone: string,
   message: string,
-  accessToken: string
-): Promise<{ success: boolean; error?: string }> {
+  accessToken: string,
+  retryCount = 0
+): Promise<{ success: boolean; error?: string; retried?: boolean }> {
   try {
     const response = await fetch(
       `${META_API_BASE}/${PHONE_NUMBER_ID}/messages`,
@@ -51,7 +59,7 @@ async function sendWhatsAppMessage(
     );
 
     if (response.status === 200) {
-      return { success: true };
+      return { success: true, retried: retryCount > 0 };
     }
 
     const errorData = await response.json().catch(() => ({}));
@@ -60,11 +68,31 @@ async function sendWhatsAppMessage(
       errorData?.error?.error_user_msg ||
       `HTTP ${response.status}`;
 
-    return { success: false, error: errorMessage };
+    // Retry on transient errors (rate limits, server errors)
+    const isRetryable =
+      response.status === 429 ||
+      response.status >= 500 ||
+      errorMessage.includes("temporarily");
+
+    if (isRetryable && retryCount < MAX_RETRIES) {
+      console.log(`Retrying (${retryCount + 1}/${MAX_RETRIES}) for ${phone}...`);
+      await delay(RETRY_DELAY_MS * (retryCount + 1));
+      return sendWhatsAppMessage(phone, message, accessToken, retryCount + 1);
+    }
+
+    return { success: false, error: errorMessage, retried: retryCount > 0 };
   } catch (error) {
+    // Retry on network errors
+    if (retryCount < MAX_RETRIES) {
+      console.log(`Network retry (${retryCount + 1}/${MAX_RETRIES}) for ${phone}...`);
+      await delay(RETRY_DELAY_MS * (retryCount + 1));
+      return sendWhatsAppMessage(phone, message, accessToken, retryCount + 1);
+    }
+
     return {
       success: false,
       error: error instanceof Error ? error.message : "Network error",
+      retried: retryCount > 0,
     };
   }
 }
@@ -101,7 +129,7 @@ Deno.serve(async (req) => {
     }
 
     const body: SendRequest = await req.json();
-    const { messageId, contacts, content } = body;
+    const { messageId, contacts, content, retryFailedOnly } = body;
 
     if (!messageId || !contacts || !content) {
       throw new Error("Missing required fields");
@@ -118,13 +146,32 @@ Deno.serve(async (req) => {
       phone: string;
       success: boolean;
       error?: string;
+      status: "pending" | "sent" | "failed";
+      retried?: boolean;
     }> = [];
 
     let sentCount = 0;
     let failedCount = 0;
 
+    // If retrying, get previously failed logs
+    let contactsToProcess = contacts;
+    if (retryFailedOnly) {
+      const { data: failedLogs } = await supabase
+        .from("message_logs")
+        .select("contact_id, phone")
+        .eq("message_id", messageId)
+        .eq("status", "failed");
+
+      if (failedLogs && failedLogs.length > 0) {
+        const failedContactIds = new Set(failedLogs.map((l) => l.contact_id));
+        contactsToProcess = contacts.filter((c) => failedContactIds.has(c.id));
+      } else {
+        contactsToProcess = [];
+      }
+    }
+
     // Process each contact
-    for (const contact of contacts) {
+    for (const contact of contactsToProcess) {
       const messageWithUnsubscribe = `${content}\n\nReply STOP to unsubscribe`;
       const cleanedPhone = cleanPhoneNumber(contact.phone);
 
@@ -135,19 +182,35 @@ Deno.serve(async (req) => {
         accessToken
       );
 
-      // Log the result
-      await supabase.from("message_logs").insert({
-        message_id: messageId,
-        contact_id: contact.id,
-        phone: contact.phone,
-        status: result.success ? "sent" : "failed",
-        error: result.error || null,
-        sent_at: new Date().toISOString(),
-      });
+      const status = result.success ? "sent" : "failed";
+
+      // Update or insert log entry
+      if (retryFailedOnly) {
+        // Update existing log
+        await supabase
+          .from("message_logs")
+          .update({
+            status,
+            error: result.error || null,
+            sent_at: result.success ? new Date().toISOString() : null,
+          })
+          .eq("message_id", messageId)
+          .eq("contact_id", contact.id);
+      } else {
+        // Insert new log
+        await supabase.from("message_logs").insert({
+          message_id: messageId,
+          contact_id: contact.id,
+          phone: contact.phone,
+          status,
+          error: result.error || null,
+          sent_at: result.success ? new Date().toISOString() : null,
+        });
+      }
 
       if (result.success) {
         sentCount++;
-        console.log(`✓ WhatsApp message sent to ${cleanedPhone}`);
+        console.log(`✓ WhatsApp message sent to ${cleanedPhone}${result.retried ? " (after retry)" : ""}`);
       } else {
         failedCount++;
         console.log(`✗ Failed: ${result.error}`);
@@ -158,16 +221,29 @@ Deno.serve(async (req) => {
         phone: contact.phone,
         success: result.success,
         error: result.error,
+        status,
+        retried: result.retried,
       });
     }
 
+    // Get total counts from logs for this message
+    const { data: allLogs } = await supabase
+      .from("message_logs")
+      .select("status")
+      .eq("message_id", messageId);
+
+    const totalSent = allLogs?.filter((l) => l.status === "sent").length || 0;
+    const totalFailed = allLogs?.filter((l) => l.status === "failed").length || 0;
+
     // Update final message status
+    const finalStatus = totalFailed === 0 ? "completed" : (totalSent === 0 ? "failed" : "completed");
+    
     await supabase
       .from("messages")
       .update({
-        status: "completed",
-        sent_count: sentCount,
-        failed_count: failedCount,
+        status: finalStatus,
+        sent_count: totalSent,
+        failed_count: totalFailed,
         completed_at: new Date().toISOString(),
       })
       .eq("id", messageId);
@@ -176,8 +252,9 @@ Deno.serve(async (req) => {
       JSON.stringify({
         success: true,
         messageId,
-        sentCount,
-        failedCount,
+        sentCount: totalSent,
+        failedCount: totalFailed,
+        processedInThisRun: results.length,
         results,
       }),
       {
