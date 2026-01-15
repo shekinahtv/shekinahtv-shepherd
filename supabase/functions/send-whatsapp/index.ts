@@ -49,12 +49,11 @@ async function sendWithRetry(
         body: JSON.stringify(payload),
       });
 
-      const responseData = await response.json().catch(() => ({}));
-
-      if (response.ok && responseData.success === true) {
+      if (response.status === 200) {
         return { success: true };
       }
 
+      const responseData = await response.json().catch(() => ({}));
       lastError = responseData.message || responseData.error || `HTTP ${response.status}`;
 
       // Don't retry on 4xx errors (client errors)
