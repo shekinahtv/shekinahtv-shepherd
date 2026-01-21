@@ -32,6 +32,47 @@ async function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Sanitize error messages to prevent token/sensitive data exposure
+function sanitizeErrorMessage(error: unknown): string {
+  if (!error) return "Unknown error";
+  
+  const message = error instanceof Error ? error.message : String(error);
+  
+  // Remove any potential token fragments from error messages
+  const sensitivePatterns = [
+    /Bearer\s+[A-Za-z0-9\-_\.]+/gi,
+    /access_token[=:]\s*[A-Za-z0-9\-_\.]+/gi,
+    /token[=:]\s*[A-Za-z0-9\-_\.]+/gi,
+    /EAA[A-Za-z0-9]+/gi, // Meta access token pattern
+  ];
+  
+  let sanitized = message;
+  for (const pattern of sensitivePatterns) {
+    sanitized = sanitized.replace(pattern, "[REDACTED]");
+  }
+  
+  return sanitized;
+}
+
+// Safe logging that never includes sensitive data
+function safeLog(level: "info" | "warn" | "error", message: string, context?: Record<string, unknown>) {
+  const safeContext = context ? { ...context } : {};
+  
+  // Remove any sensitive fields from context
+  const sensitiveKeys = ["token", "accessToken", "authorization", "bearer", "secret", "password", "key"];
+  for (const key of Object.keys(safeContext)) {
+    if (sensitiveKeys.some(sk => key.toLowerCase().includes(sk))) {
+      safeContext[key] = "[REDACTED]";
+    }
+  }
+  
+  const logMessage = context 
+    ? `${message} ${JSON.stringify(safeContext)}`
+    : message;
+    
+  console[level](logMessage);
+}
+
 async function sendWhatsAppMessage(
   phone: string,
   message: string,
@@ -63,10 +104,12 @@ async function sendWhatsAppMessage(
     }
 
     const errorData = await response.json().catch(() => ({}));
-    const errorMessage =
+    // Sanitize error message before storing/returning
+    const errorMessage = sanitizeErrorMessage(
       errorData?.error?.message ||
       errorData?.error?.error_user_msg ||
-      `HTTP ${response.status}`;
+      `HTTP ${response.status}`
+    );
 
     // Retry on transient errors (rate limits, server errors)
     const isRetryable =
@@ -75,7 +118,7 @@ async function sendWhatsAppMessage(
       errorMessage.includes("temporarily");
 
     if (isRetryable && retryCount < MAX_RETRIES) {
-      console.log(`Retrying (${retryCount + 1}/${MAX_RETRIES}) for ${phone}...`);
+      safeLog("info", `Retrying for phone (attempt ${retryCount + 1}/${MAX_RETRIES})`);
       await delay(RETRY_DELAY_MS * (retryCount + 1));
       return sendWhatsAppMessage(phone, message, accessToken, retryCount + 1);
     }
@@ -84,14 +127,14 @@ async function sendWhatsAppMessage(
   } catch (error) {
     // Retry on network errors
     if (retryCount < MAX_RETRIES) {
-      console.log(`Network retry (${retryCount + 1}/${MAX_RETRIES}) for ${phone}...`);
+      safeLog("info", `Network retry (attempt ${retryCount + 1}/${MAX_RETRIES})`);
       await delay(RETRY_DELAY_MS * (retryCount + 1));
       return sendWhatsAppMessage(phone, message, accessToken, retryCount + 1);
     }
 
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: sanitizeErrorMessage(error),
       retried: retryCount > 0,
     };
   }
@@ -103,9 +146,17 @@ Deno.serve(async (req) => {
   }
 
   try {
+    // Validate token exists at startup - never log the token value
     const accessToken = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
     if (!accessToken) {
-      throw new Error("WhatsApp access token not configured");
+      safeLog("error", "WhatsApp access token not configured");
+      throw new Error("WhatsApp service configuration error");
+    }
+    
+    // Basic token format validation without exposing value
+    if (accessToken.length < 50) {
+      safeLog("error", "WhatsApp access token appears malformed");
+      throw new Error("WhatsApp service configuration error");
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -175,7 +226,7 @@ Deno.serve(async (req) => {
       const messageWithUnsubscribe = `${content}\n\nReply STOP to unsubscribe`;
       const cleanedPhone = cleanPhoneNumber(contact.phone);
 
-      console.log(`Sending to ${cleanedPhone}...`);
+      safeLog("info", "Sending message to contact");
       const result = await sendWhatsAppMessage(
         cleanedPhone,
         messageWithUnsubscribe,
@@ -210,10 +261,10 @@ Deno.serve(async (req) => {
 
       if (result.success) {
         sentCount++;
-        console.log(`✓ WhatsApp message sent to ${cleanedPhone}${result.retried ? " (after retry)" : ""}`);
+        safeLog("info", `Message sent successfully${result.retried ? " (after retry)" : ""}`);
       } else {
         failedCount++;
-        console.log(`✗ Failed: ${result.error}`);
+        safeLog("warn", "Message failed", { error: result.error });
       }
 
       results.push({
@@ -262,11 +313,16 @@ Deno.serve(async (req) => {
       }
     );
   } catch (error) {
-    console.error("Error in send-whatsapp function:", error);
+    // Use safe logging and sanitized error messages
+    safeLog("error", "Error in send-whatsapp function", { 
+      error: sanitizeErrorMessage(error) 
+    });
+    
     return new Response(
       JSON.stringify({
         success: false,
-        error: error instanceof Error ? error.message : "Unknown error",
+        // Return sanitized error to client
+        error: sanitizeErrorMessage(error),
       }),
       {
         status: 400,
