@@ -8,12 +8,18 @@ import {
   Save,
   ExternalLink,
   AlertTriangle,
+  Eye,
+  EyeOff,
+  CheckCircle,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { useToast } from "@/hooks/use-toast";
+import { supabase } from "@/integrations/supabase/client";
 
 const settingsSections = [
   { id: "general", label: "General", icon: SettingsIcon },
@@ -25,6 +31,61 @@ const settingsSections = [
 
 export default function Settings() {
   const [activeSection, setActiveSection] = useState("general");
+  const [accessToken, setAccessToken] = useState("");
+  const [showToken, setShowToken] = useState(false);
+  const [isSavingToken, setIsSavingToken] = useState(false);
+  const [tokenSaved, setTokenSaved] = useState(false);
+  const { toast } = useToast();
+
+  const handleSaveToken = async () => {
+    if (!accessToken.trim()) {
+      toast({
+        title: "Token Required",
+        description: "Please enter a valid WhatsApp access token.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Basic validation - Meta tokens usually start with EAA and are quite long
+    if (accessToken.length < 50) {
+      toast({
+        title: "Invalid Token Format",
+        description: "The token appears to be too short. Please check and try again.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsSavingToken(true);
+    try {
+      // Call edge function to update the token
+      const { data, error } = await supabase.functions.invoke('update-whatsapp-token', {
+        body: { token: accessToken }
+      });
+
+      if (error) throw error;
+
+      setTokenSaved(true);
+      setAccessToken("");
+      toast({
+        title: "Token Updated Successfully",
+        description: "Your WhatsApp API access token has been securely updated.",
+      });
+
+      // Reset the saved indicator after 3 seconds
+      setTimeout(() => setTokenSaved(false), 3000);
+    } catch (error) {
+      console.error("Error saving token:", error);
+      toast({
+        title: "Failed to Update Token",
+        description: "There was an error updating the token. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSavingToken(false);
+    }
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
@@ -102,6 +163,82 @@ export default function Settings() {
 
         {activeSection === "whatsapp" && (
           <div className="space-y-6">
+            {/* Token Update Section */}
+            <div className="rounded-xl border border-border bg-card p-6">
+              <h3 className="text-lg font-semibold text-foreground mb-4">
+                Update WhatsApp Access Token
+              </h3>
+              <p className="text-sm text-muted-foreground mb-6">
+                Enter a new Meta WhatsApp Cloud API access token to replace the current one.
+                Tokens can be generated from the Meta Business Suite.
+              </p>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="text-sm font-medium text-foreground mb-2 block">
+                    New Access Token
+                  </label>
+                  <div className="relative">
+                    <Input
+                      type={showToken ? "text" : "password"}
+                      value={accessToken}
+                      onChange={(e) => setAccessToken(e.target.value)}
+                      placeholder="EAAxxxxxxxxxxxxxxxxxxxxxxxx..."
+                      className="pr-10 font-mono text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowToken(!showToken)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    >
+                      {showToken ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Your token will be encrypted and stored securely in the backend.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <Button 
+                    onClick={handleSaveToken}
+                    disabled={isSavingToken || !accessToken.trim()}
+                    className="gradient-flame text-white border-0"
+                  >
+                    {isSavingToken ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        Saving...
+                      </>
+                    ) : tokenSaved ? (
+                      <>
+                        <CheckCircle className="h-4 w-4 mr-2" />
+                        Token Saved
+                      </>
+                    ) : (
+                      <>
+                        <Key className="h-4 w-4 mr-2" />
+                        Update Token
+                      </>
+                    )}
+                  </Button>
+                  <Button 
+                    variant="outline" 
+                    size="sm"
+                    onClick={() => window.open('https://business.facebook.com/latest/whatsapp_manager/', '_blank')}
+                  >
+                    <ExternalLink className="h-4 w-4 mr-2" />
+                    Get Token from Meta
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* API Info Section */}
             <div className="rounded-xl border border-border bg-card p-6">
               <h3 className="text-lg font-semibold text-foreground mb-4">
                 WhatsApp Business API Configuration
@@ -120,8 +257,7 @@ export default function Settings() {
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
                       Your WhatsApp API access token is stored securely in the backend. 
-                      To update or rotate your token, please contact the system administrator 
-                      or update it through the Lovable Cloud secrets management.
+                      Use the form above to update or rotate your token when needed.
                     </p>
                   </div>
                 </div>
@@ -137,17 +273,8 @@ export default function Settings() {
                     <p className="text-xs text-muted-foreground mt-1">
                       Meta access tokens may expire. If messages stop sending, 
                       the token may need to be refreshed. Generate a new token from 
-                      the Meta Business Suite and update it in the backend secrets.
+                      the Meta Business Suite and update it using the form above.
                     </p>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="mt-3"
-                      onClick={() => window.open('https://business.facebook.com/latest/whatsapp_manager/', '_blank')}
-                    >
-                      <ExternalLink className="h-4 w-4 mr-2" />
-                      Open Meta Business Suite
-                    </Button>
                   </div>
                 </div>
               </div>
