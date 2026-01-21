@@ -161,7 +161,10 @@ Deno.serve(async (req) => {
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+    
+    // Create service role client for database operations
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
     // Verify auth
     const authHeader = req.headers.get("Authorization");
@@ -173,11 +176,27 @@ Deno.serve(async (req) => {
     const {
       data: { user },
       error: authError,
-    } = await supabase.auth.getUser(token);
+    } = await supabaseAdmin.auth.getUser(token);
 
     if (authError || !user) {
       throw new Error("Unauthorized");
     }
+
+    // Create a client with the user's token to check admin role via RLS
+    const supabaseUser = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } }
+    });
+
+    // Verify user has admin privileges
+    const { data: isAdmin, error: adminError } = await supabaseUser.rpc('is_admin');
+    
+    if (adminError || !isAdmin) {
+      safeLog("warn", "Non-admin user attempted to send WhatsApp messages", { userId: user.id });
+      throw new Error("Admin privileges required");
+    }
+    
+    // Use service role client for subsequent operations
+    const supabase = supabaseAdmin;
 
     const body: SendRequest = await req.json();
     const { messageId, contacts, content, retryFailedOnly } = body;
