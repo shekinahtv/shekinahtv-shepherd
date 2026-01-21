@@ -4,9 +4,10 @@ import {
   Shield,
   Bell,
   Globe,
-  MessageSquare,
+  Key,
   Save,
-  RefreshCw,
+  ExternalLink,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +17,7 @@ import { cn } from "@/lib/utils";
 
 const settingsSections = [
   { id: "general", label: "General", icon: SettingsIcon },
-  { id: "whatsapp", label: "WhatsApp", icon: MessageSquare },
+  { id: "whatsapp", label: "WhatsApp API", icon: Key },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "privacy", label: "Privacy & Opt-out", icon: Shield },
   { id: "language", label: "Languages", icon: Globe },
@@ -103,35 +104,51 @@ export default function Settings() {
           <div className="space-y-6">
             <div className="rounded-xl border border-border bg-card p-6">
               <h3 className="text-lg font-semibold text-foreground mb-4">
-                WhatsApp Connection
+                WhatsApp Business API Configuration
               </h3>
-              <div className="p-4 rounded-lg bg-warning/10 border border-warning/20 mb-4">
-                <p className="text-sm text-warning font-medium">
-                  ⚠️ WhatsApp Web Connection Required
-                </p>
-                <p className="text-xs text-warning/80 mt-1">
-                  This platform uses WhatsApp Web for messaging. You'll need to scan a QR code
-                  to connect your WhatsApp account.
-                </p>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="h-32 w-32 rounded-lg border-2 border-dashed border-border flex items-center justify-center bg-muted">
-                  <span className="text-xs text-muted-foreground text-center p-2">
-                    QR Code<br />Placeholder
-                  </span>
+              <p className="text-sm text-muted-foreground mb-6">
+                This platform connects to the Meta WhatsApp Cloud API to send messages. 
+                Access tokens are securely stored and managed through the backend.
+              </p>
+              
+              <div className="p-4 rounded-lg bg-primary/5 border border-primary/20 mb-6">
+                <div className="flex items-start gap-3">
+                  <Key className="h-5 w-5 text-primary mt-0.5" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      Access Token Management
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Your WhatsApp API access token is stored securely in the backend. 
+                      To update or rotate your token, please contact the system administrator 
+                      or update it through the Lovable Cloud secrets management.
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-sm font-medium text-foreground">
-                    Connection Status
-                  </p>
-                  <p className="text-sm text-destructive flex items-center gap-1 mt-1">
-                    <span className="h-2 w-2 rounded-full bg-destructive" />
-                    Disconnected
-                  </p>
-                  <Button variant="outline" size="sm" className="mt-3">
-                    <RefreshCw className="h-4 w-4 mr-2" />
-                    Generate New QR
-                  </Button>
+              </div>
+
+              <div className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/20">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      Token Rotation Reminder
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Meta access tokens may expire. If messages stop sending, 
+                      the token may need to be refreshed. Generate a new token from 
+                      the Meta Business Suite and update it in the backend secrets.
+                    </p>
+                    <Button 
+                      variant="outline" 
+                      size="sm" 
+                      className="mt-3"
+                      onClick={() => window.open('https://business.facebook.com/latest/whatsapp_manager/', '_blank')}
+                    >
+                      <ExternalLink className="h-4 w-4 mr-2" />
+                      Open Meta Business Suite
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>
