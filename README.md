@@ -1,4 +1,20 @@
-# Welcome to your Lovable project
+# Shekinah WhatsApp Ministry Platform
+
+A respectful, God-centered digital shepherding tool for ministry communications.
+
+## Initial Setup - Admin Access
+
+After first deployment, you need to assign admin role to the first user:
+
+1. Sign up with your email address in the application
+2. Go to Lovable Cloud → Database → SQL and run:
+
+```sql
+INSERT INTO public.user_roles (user_id, role)
+SELECT id, 'admin' FROM auth.users WHERE email = 'your-email@example.com';
+```
+
+Replace `your-email@example.com` with the email you used to sign up.
 
 ## Project info
 
