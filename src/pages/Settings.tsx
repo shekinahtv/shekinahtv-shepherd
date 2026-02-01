@@ -144,9 +144,10 @@ export default function Settings() {
                     Timezone
                   </label>
                   <select className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground text-sm">
-                    <option>Africa/Lagos (WAT)</option>
-                    <option>Africa/Accra (GMT)</option>
-                    <option>Africa/Nairobi (EAT)</option>
+                    <option>Asia/Kolkata (IST GMT+5:30)</option>
+                    <option>Asia/Colombo (IST GMT+5:30)</option>
+                    <option>Asia/Dubai (GST GMT+4)</option>
+                    <option>Asia/Singapore (SGT GMT+8)</option>
                     <option>Europe/London (GMT/BST)</option>
                   </select>
                 </div>
@@ -436,21 +437,24 @@ export default function Settings() {
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               {[
                 "English",
-                "Yoruba",
-                "Igbo",
-                "Hausa",
-                "Twi",
-                "Swahili",
-                "French",
-                "Portuguese",
-                "Arabic",
+                "Tamil",
+                "Hindi",
+                "Kannada",
+                "Malayalam",
+                "Telugu",
+                "Urdu",
+                "Odia",
+                "Bengali",
+                "Marathi",
+                "Gujarati",
+                "Punjabi",
               ].map((lang) => (
                 <div
                   key={lang}
                   className="flex items-center justify-between p-3 rounded-lg border border-border"
                 >
                   <span className="text-sm font-medium text-foreground">{lang}</span>
-                  <Switch defaultChecked={["English", "Yoruba", "Igbo", "Twi", "Swahili"].includes(lang)} />
+                  <Switch defaultChecked={["English", "Tamil", "Hindi"].includes(lang)} />
                 </div>
               ))}
             </div>
