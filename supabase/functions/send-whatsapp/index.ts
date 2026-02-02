@@ -205,10 +205,35 @@ Deno.serve(async (req) => {
       throw new Error("Missing required fields");
     }
 
+    // SECURITY: Server-side filter to exclude inactive/stopped contacts
+    // This is a safety measure in case frontend sends inactive contacts
+    const contactIds = contacts.map(c => c.id);
+    const { data: activeContacts, error: contactsError } = await supabase
+      .from("contacts")
+      .select("id, phone")
+      .in("id", contactIds)
+      .eq("active", true);
+
+    if (contactsError) {
+      safeLog("error", "Failed to verify active contacts", { error: sanitizeErrorMessage(contactsError) });
+      throw new Error("Failed to verify contact status");
+    }
+
+    // Create a set of active contact IDs for quick lookup
+    const activeContactIds = new Set(activeContacts?.map(c => c.id) || []);
+    
+    // Filter contacts to only include active ones
+    const verifiedContacts = contacts.filter(c => activeContactIds.has(c.id));
+    
+    const skippedCount = contacts.length - verifiedContacts.length;
+    if (skippedCount > 0) {
+      safeLog("info", `Excluded ${skippedCount} inactive/stopped contacts from delivery`);
+    }
+
     // Update message status to sending
     await supabase
       .from("messages")
-      .update({ status: "sending" })
+      .update({ status: "sending", total_recipients: verifiedContacts.length })
       .eq("id", messageId);
 
     const results: Array<{
@@ -238,6 +263,11 @@ Deno.serve(async (req) => {
       } else {
         contactsToProcess = [];
       }
+    }
+
+    // Use verified contacts instead of raw input
+    if (!retryFailedOnly) {
+      contactsToProcess = verifiedContacts;
     }
 
     // Process each contact
@@ -325,6 +355,7 @@ Deno.serve(async (req) => {
         sentCount: totalSent,
         failedCount: totalFailed,
         processedInThisRun: results.length,
+        skippedInactive: skippedCount,
         results,
       }),
       {

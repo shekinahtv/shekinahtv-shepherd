@@ -11,6 +11,10 @@ import {
   RefreshCw,
   Clock,
   Heart,
+  History,
+  MessageSquare,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,13 +22,18 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useContacts } from "@/hooks/useContacts";
-import { useMessages } from "@/hooks/useMessages";
+import { useMessages, Message } from "@/hooks/useMessages";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { TemplateSelector } from "@/components/messages/TemplateSelector";
 import { ScheduleSelector } from "@/components/messages/ScheduleSelector";
 import { SendConfirmDialog } from "@/components/messages/SendConfirmDialog";
-import { format } from "date-fns";
+import { format, formatDistanceToNow } from "date-fns";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 
 type MessageType = "text" | "image" | "link";
 
@@ -49,9 +58,10 @@ export default function Messages() {
   const [sendResults, setSendResults] = useState<SendResult[]>([]);
   const [lastMessageId, setLastMessageId] = useState<string | null>(null);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const [showHistory, setShowHistory] = useState(true);
 
   const { contacts } = useContacts();
-  const { createMessage } = useMessages();
+  const { messages, isLoading: messagesLoading, createMessage } = useMessages();
   const { toast } = useToast();
 
   // Get unique groups from contacts
@@ -84,7 +94,6 @@ export default function Messages() {
           total_recipients: targetContacts.length,
         });
 
-        // Update with scheduled status and scheduled_for
         toast({
           title: "Message scheduled",
           description: `Your message will be sent on ${format(scheduledFor, "MMMM d 'at' h:mm a")} to ${targetContacts.length} recipients.`,
@@ -280,6 +289,59 @@ export default function Messages() {
     }
   };
 
+  const getMessageStatusBadge = (msg: Message) => {
+    const status = msg.status;
+    switch (status) {
+      case "completed":
+        return (
+          <Badge variant="outline" className="text-green-600 border-green-600/30 bg-green-500/10">
+            <CheckCircle2 className="h-3 w-3 mr-1" />
+            Completed
+          </Badge>
+        );
+      case "sending":
+        return (
+          <Badge variant="outline" className="text-blue-600 border-blue-600/30 bg-blue-500/10">
+            <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+            Sending
+          </Badge>
+        );
+      case "failed":
+        return (
+          <Badge variant="outline" className="text-destructive border-destructive/30 bg-destructive/10">
+            <XCircle className="h-3 w-3 mr-1" />
+            Failed
+          </Badge>
+        );
+      case "scheduled":
+        return (
+          <Badge variant="outline" className="text-amber-600 border-amber-600/30 bg-amber-500/10">
+            <Clock className="h-3 w-3 mr-1" />
+            Scheduled
+          </Badge>
+        );
+      case "pending":
+      default:
+        return (
+          <Badge variant="outline" className="text-muted-foreground">
+            <Clock className="h-3 w-3 mr-1" />
+            Pending
+          </Badge>
+        );
+    }
+  };
+
+  const getDeliveryRate = (sent: number | null, total: number | null) => {
+    if (!total || total === 0) return 0;
+    return Math.round(((sent || 0) / total) * 100);
+  };
+
+  const getDeliveryRateColor = (rate: number) => {
+    if (rate >= 90) return "text-green-600";
+    if (rate >= 70) return "text-amber-600";
+    return "text-destructive";
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       {/* Message Composer */}
@@ -472,7 +534,7 @@ export default function Messages() {
           </Button>
         </div>
 
-        {/* Preview */}
+        {/* Message Preview */}
         <div className="rounded-xl border border-border bg-card p-6">
           <h3 className="text-lg font-semibold text-foreground mb-4">Message Preview</h3>
           <div className="max-w-sm mx-auto">
@@ -492,6 +554,79 @@ export default function Messages() {
             </div>
           </div>
         </div>
+
+        {/* Message History */}
+        <Collapsible open={showHistory} onOpenChange={setShowHistory}>
+          <div className="rounded-xl border border-border bg-card">
+            <CollapsibleTrigger className="w-full p-6 flex items-center justify-between hover:bg-muted/50 transition-colors rounded-t-xl">
+              <div className="flex items-center gap-2">
+                <History className="h-5 w-5 text-primary" />
+                <h3 className="text-lg font-semibold text-foreground">Message History</h3>
+                <Badge variant="secondary" className="ml-2">{messages.length}</Badge>
+              </div>
+              {showHistory ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <div className="px-6 pb-6">
+                {messagesLoading ? (
+                  <div className="flex items-center justify-center py-8">
+                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                  </div>
+                ) : messages.length === 0 ? (
+                  <div className="text-center py-8 text-muted-foreground">
+                    <MessageSquare className="h-8 w-8 mx-auto mb-2 opacity-50" />
+                    <p>No messages sent yet</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3 max-h-96 overflow-y-auto">
+                    {messages.slice(0, 20).map((msg) => {
+                      const deliveryRate = getDeliveryRate(msg.sent_count, msg.total_recipients);
+                      return (
+                        <div
+                          key={msg.id}
+                          className="p-4 rounded-lg border border-border bg-muted/30 hover:bg-muted/50 transition-colors"
+                        >
+                          <div className="flex items-start justify-between gap-4 mb-2">
+                            <p className="text-sm text-foreground line-clamp-2 flex-1">
+                              {msg.content}
+                            </p>
+                            {getMessageStatusBadge(msg)}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                            <span className="flex items-center gap-1">
+                              <Users className="h-3 w-3" />
+                              {msg.total_recipients || 0} recipients
+                            </span>
+                            {msg.status === "completed" && (
+                              <>
+                                <span className="flex items-center gap-1">
+                                  <CheckCircle2 className="h-3 w-3 text-green-600" />
+                                  {msg.sent_count || 0} sent
+                                </span>
+                                {(msg.failed_count || 0) > 0 && (
+                                  <span className="flex items-center gap-1">
+                                    <XCircle className="h-3 w-3 text-destructive" />
+                                    {msg.failed_count} failed
+                                  </span>
+                                )}
+                                <span className={cn("font-medium", getDeliveryRateColor(deliveryRate))}>
+                                  {deliveryRate}% delivery
+                                </span>
+                              </>
+                            )}
+                            <span className="ml-auto">
+                              {formatDistanceToNow(new Date(msg.created_at), { addSuffix: true })}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </CollapsibleContent>
+          </div>
+        </Collapsible>
       </div>
 
       {/* Recipients Sidebar */}
@@ -549,23 +684,23 @@ export default function Messages() {
 
         {/* Ministry Info Card */}
         <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-4">Shepherding Tools</h3>
+          <h3 className="text-lg font-semibold text-foreground mb-4">Delivery Features</h3>
           <div className="space-y-3 text-sm text-muted-foreground">
             <div className="flex items-center gap-2">
               <div className="h-2 w-2 rounded-full bg-green-500" />
-              <span>WhatsApp Ministry Connected</span>
+              <span>Secure Server-Side API</span>
             </div>
             <div className="flex items-center gap-2">
               <div className="h-2 w-2 rounded-full bg-green-500" />
-              <span>Automatic Retry Enabled</span>
+              <span>Automatic Retry on Failure</span>
             </div>
             <div className="flex items-center gap-2">
               <div className="h-2 w-2 rounded-full bg-green-500" />
-              <span>Message Scheduling Ready</span>
+              <span>Per-Message Status Tracking</span>
             </div>
             <div className="flex items-center gap-2">
               <div className="h-2 w-2 rounded-full bg-green-500" />
-              <span>Tamil & English Templates</span>
+              <span>STOP Compliance Auto-Enforced</span>
             </div>
           </div>
           <p className="text-xs text-muted-foreground mt-4 pt-3 border-t border-border italic">
