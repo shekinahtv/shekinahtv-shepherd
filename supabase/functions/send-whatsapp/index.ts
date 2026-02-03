@@ -18,8 +18,7 @@ interface SendRequest {
   retryFailedOnly?: boolean;
 }
 
-const META_API_BASE = "https://graph.facebook.com/v22.0";
-const PHONE_NUMBER_ID = "999253879931638";
+const META_API_BASE = "https://graph.facebook.com/v19.0";
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 1000;
 
@@ -77,25 +76,46 @@ async function sendWhatsAppMessage(
   phone: string,
   message: string,
   accessToken: string,
+  phoneNumberId: string,
+  type: "text" | "image" | "link" = "text",
+  mediaUrl?: string,
   retryCount = 0
 ): Promise<{ success: boolean; error?: string; retried?: boolean }> {
   try {
+    let body: Record<string, unknown>;
+
+    if (type === "image" && mediaUrl) {
+      // Image message format per WhatsApp Cloud API spec
+      body = {
+        messaging_product: "whatsapp",
+        to: phone,
+        type: "image",
+        image: {
+          link: mediaUrl,
+          caption: message,
+        },
+      };
+    } else {
+      // Text message format (default)
+      body = {
+        messaging_product: "whatsapp",
+        to: phone,
+        type: "text",
+        text: {
+          body: message,
+        },
+      };
+    }
+
     const response = await fetch(
-      `${META_API_BASE}/${PHONE_NUMBER_ID}/messages`,
+      `${META_API_BASE}/${phoneNumberId}/messages`,
       {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          messaging_product: "whatsapp",
-          to: phone,
-          type: "text",
-          text: {
-            body: message,
-          },
-        }),
+        body: JSON.stringify(body),
       }
     );
 
@@ -120,7 +140,7 @@ async function sendWhatsAppMessage(
     if (isRetryable && retryCount < MAX_RETRIES) {
       safeLog("info", `Retrying for phone (attempt ${retryCount + 1}/${MAX_RETRIES})`);
       await delay(RETRY_DELAY_MS * (retryCount + 1));
-      return sendWhatsAppMessage(phone, message, accessToken, retryCount + 1);
+      return sendWhatsAppMessage(phone, message, accessToken, phoneNumberId, type, mediaUrl, retryCount + 1);
     }
 
     return { success: false, error: errorMessage, retried: retryCount > 0 };
@@ -129,7 +149,7 @@ async function sendWhatsAppMessage(
     if (retryCount < MAX_RETRIES) {
       safeLog("info", `Network retry (attempt ${retryCount + 1}/${MAX_RETRIES})`);
       await delay(RETRY_DELAY_MS * (retryCount + 1));
-      return sendWhatsAppMessage(phone, message, accessToken, retryCount + 1);
+      return sendWhatsAppMessage(phone, message, accessToken, phoneNumberId, type, mediaUrl, retryCount + 1);
     }
 
     return {
@@ -150,6 +170,13 @@ Deno.serve(async (req) => {
     const accessToken = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
     if (!accessToken) {
       safeLog("error", "WhatsApp access token not configured");
+      throw new Error("WhatsApp service configuration error");
+    }
+    
+    // Get Phone Number ID from environment
+    const phoneNumberId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
+    if (!phoneNumberId) {
+      safeLog("error", "WhatsApp Phone Number ID not configured");
       throw new Error("WhatsApp service configuration error");
     }
     
@@ -199,7 +226,7 @@ Deno.serve(async (req) => {
     const supabase = supabaseAdmin;
 
     const body: SendRequest = await req.json();
-    const { messageId, contacts, content, retryFailedOnly } = body;
+    const { messageId, contacts, content, type, mediaUrl, retryFailedOnly } = body;
 
     if (!messageId || !contacts || !content) {
       throw new Error("Missing required fields");
@@ -279,7 +306,10 @@ Deno.serve(async (req) => {
       const result = await sendWhatsAppMessage(
         cleanedPhone,
         messageWithUnsubscribe,
-        accessToken
+        accessToken,
+        phoneNumberId,
+        type || "text",
+        mediaUrl
       );
 
       const status = result.success ? "sent" : "failed";
