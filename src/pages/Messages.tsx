@@ -15,6 +15,7 @@ import {
   MessageSquare,
   ChevronDown,
   ChevronUp,
+  FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,6 +29,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { TemplateSelector } from "@/components/messages/TemplateSelector";
 import { ScheduleSelector } from "@/components/messages/ScheduleSelector";
 import { SendConfirmDialog } from "@/components/messages/SendConfirmDialog";
+import { TemplateComposer } from "@/components/messages/TemplateComposer";
 import { format, formatDistanceToNow } from "date-fns";
 import {
   Collapsible,
@@ -35,7 +37,12 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 
-type MessageType = "text" | "image" | "link";
+type MessageType = "text" | "image" | "link" | "template";
+
+interface TemplateVariable {
+  type: "text" | "currency" | "date_time" | "image" | "document" | "video";
+  value: string;
+}
 
 interface SendResult {
   contactId: string;
@@ -59,6 +66,11 @@ export default function Messages() {
   const [lastMessageId, setLastMessageId] = useState<string | null>(null);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [showHistory, setShowHistory] = useState(true);
+  
+  // Template-specific state
+  const [templateName, setTemplateName] = useState("");
+  const [templateLanguage, setTemplateLanguage] = useState("en_US");
+  const [templateVariables, setTemplateVariables] = useState<TemplateVariable[]>([]);
 
   const { contacts } = useContacts();
   const { messages, isLoading: messagesLoading, createMessage } = useMessages();
@@ -74,8 +86,50 @@ export default function Messages() {
       ? activeContacts
       : activeContacts.filter((c) => c.group_name === selectedGroup);
 
+  // Build WhatsApp template components from variables
+  const buildTemplateComponents = (variables: TemplateVariable[]) => {
+    if (variables.length === 0) return undefined;
+    
+    const bodyParameters = variables
+      .filter((v) => v.type === "text" || v.type === "currency" || v.type === "date_time")
+      .map((v) => ({
+        type: v.type,
+        [v.type]: v.type === "text" ? v.value : { fallback_value: v.value },
+      }));
+
+    const headerParameters = variables
+      .filter((v) => ["image", "document", "video"].includes(v.type))
+      .map((v) => ({
+        type: v.type,
+        [v.type]: { link: v.value },
+      }));
+
+    const components: Array<{ type: string; parameters: unknown[] }> = [];
+    
+    if (headerParameters.length > 0) {
+      components.push({
+        type: "header",
+        parameters: headerParameters,
+      });
+    }
+    
+    if (bodyParameters.length > 0) {
+      components.push({
+        type: "body",
+        parameters: bodyParameters,
+      });
+    }
+    
+    return components.length > 0 ? components : undefined;
+  };
+
   const handleSendClick = () => {
-    if (!message.trim() || targetContacts.length === 0) return;
+    // For template messages, check template name instead of message content
+    if (messageType === "template") {
+      if (!templateName.trim() || targetContacts.length === 0) return;
+    } else {
+      if (!message.trim() || targetContacts.length === 0) return;
+    }
     setShowConfirmDialog(true);
   };
 
@@ -136,14 +190,25 @@ export default function Messages() {
       setLastMessageId(messageRecord.id);
 
       // Call edge function to send via Meta WhatsApp Cloud API
+      const requestBody: Record<string, unknown> = {
+        messageId: messageRecord.id,
+        contacts: targetContacts.map((c) => ({ id: c.id, phone: c.phone })),
+        content: message,
+        type: messageType,
+        mediaUrl: mediaUrl || undefined,
+      };
+
+      // Add template-specific fields
+      if (messageType === "template") {
+        requestBody.templateName = templateName;
+        requestBody.templateLanguage = templateLanguage;
+        requestBody.templateComponents = templateVariables.length > 0
+          ? buildTemplateComponents(templateVariables)
+          : undefined;
+      }
+
       const { data, error } = await supabase.functions.invoke("send-whatsapp", {
-        body: {
-          messageId: messageRecord.id,
-          contacts: targetContacts.map((c) => ({ id: c.id, phone: c.phone })),
-          content: message,
-          type: messageType,
-          mediaUrl: mediaUrl || undefined,
-        },
+        body: requestBody,
       });
 
       if (error) {
@@ -352,21 +417,24 @@ export default function Messages() {
             <h3 className="text-lg font-semibold text-foreground">Compose Your Message</h3>
           </div>
 
-          {/* Template Selector */}
-          <div className="mb-6">
-            <TemplateSelector
-              onSelect={handleTemplateSelect}
-              currentMessage={message}
-              disabled={isSending || isRetrying}
-            />
-          </div>
+          {/* Template Selector - only for non-template message types */}
+          {messageType !== "template" && (
+            <div className="mb-6">
+              <TemplateSelector
+                onSelect={handleTemplateSelect}
+                currentMessage={message}
+                disabled={isSending || isRetrying}
+              />
+            </div>
+          )}
 
           {/* Message Type Tabs */}
-          <div className="flex gap-2 mb-4">
+          <div className="flex flex-wrap gap-2 mb-4">
             {[
               { type: "text", icon: Send, label: "Text" },
               { type: "image", icon: Image, label: "Image" },
               { type: "link", icon: Link2, label: "Link" },
+              { type: "template", icon: FileText, label: "Template" },
             ].map((item) => (
               <button
                 key={item.type}
@@ -385,7 +453,22 @@ export default function Messages() {
             ))}
           </div>
 
-          {/* Media Input */}
+          {/* Template Composer - only for template type */}
+          {messageType === "template" && (
+            <div className="mb-4 p-4 rounded-lg border border-border bg-muted/30">
+              <TemplateComposer
+                templateName={templateName}
+                onTemplateNameChange={setTemplateName}
+                languageCode={templateLanguage}
+                onLanguageCodeChange={setTemplateLanguage}
+                variables={templateVariables}
+                onVariablesChange={setTemplateVariables}
+                disabled={isSending || isRetrying}
+              />
+            </div>
+          )}
+
+          {/* Media Input - for image/link types only */}
           {(messageType === "image" || messageType === "link") && (
             <div className="mb-4">
               <label className="text-sm font-medium text-foreground mb-2 block">
@@ -404,22 +487,26 @@ export default function Messages() {
             </div>
           )}
 
-          {/* Message Text */}
-          <div className="mb-4">
-            <Textarea
-              placeholder="Share words of encouragement, scripture, or ministry updates... 🙏✨"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              className="min-h-[150px] resize-none"
-              disabled={isSending || isRetrying}
-            />
-          </div>
+          {/* Message Text - for non-template types */}
+          {messageType !== "template" && (
+            <div className="mb-4">
+              <Textarea
+                placeholder="Share words of encouragement, scripture, or ministry updates... 🙏✨"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                className="min-h-[150px] resize-none"
+                disabled={isSending || isRetrying}
+              />
+            </div>
+          )}
 
-          {/* Character Count */}
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-sm text-muted-foreground">{message.length} characters</span>
-            <span className="text-sm text-muted-foreground">Recommended: under 1000 characters</span>
-          </div>
+          {/* Character Count - for non-template types */}
+          {messageType !== "template" && (
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-sm text-muted-foreground">{message.length} characters</span>
+              <span className="text-sm text-muted-foreground">Recommended: under 1000 characters</span>
+            </div>
+          )}
 
           {/* Schedule Selector */}
           <div className="mb-4">
@@ -430,11 +517,13 @@ export default function Messages() {
             />
           </div>
 
-          {/* Safety Notice */}
+          {/* Safety Notice - different for template messages */}
           <div className="flex items-center gap-2 p-3 rounded-lg bg-muted text-muted-foreground mb-4">
             <AlertTriangle className="h-4 w-4 text-warning" />
             <span className="text-sm">
-              "Reply STOP to unsubscribe" will be added for compliance
+              {messageType === "template" 
+                ? "Template messages require prior approval from Meta"
+                : '"Reply STOP to unsubscribe" will be added for compliance'}
             </span>
           </div>
 
@@ -512,7 +601,12 @@ export default function Messages() {
           {/* Action Button */}
           <Button
             className="w-full gradient-flame text-white border-0"
-            disabled={!message.trim() || targetContacts.length === 0 || isSending || isRetrying}
+            disabled={
+              (messageType === "template" ? !templateName.trim() : !message.trim()) || 
+              targetContacts.length === 0 || 
+              isSending || 
+              isRetrying
+            }
             onClick={handleSendClick}
           >
             {isSending ? (
@@ -525,6 +619,11 @@ export default function Messages() {
                 <Clock className="h-4 w-4 mr-2" />
                 Schedule for {targetContacts.length.toLocaleString()} Recipients
               </>
+            ) : messageType === "template" ? (
+              <>
+                <FileText className="h-4 w-4 mr-2" />
+                Send Template to {targetContacts.length.toLocaleString()} Recipients
+              </>
             ) : (
               <>
                 <Send className="h-4 w-4 mr-2" />
@@ -536,18 +635,44 @@ export default function Messages() {
 
         {/* Message Preview */}
         <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-4">Message Preview</h3>
+          <h3 className="text-lg font-semibold text-foreground mb-4">
+            {messageType === "template" ? "Template Preview" : "Message Preview"}
+          </h3>
           <div className="max-w-sm mx-auto">
             <div className="bg-muted rounded-2xl rounded-tl-none p-4">
-              {mediaUrl && (messageType === "image" || messageType === "link") && (
-                <div className="mb-2 rounded-lg bg-secondary h-32 flex items-center justify-center text-muted-foreground text-sm">
-                  {messageType === "image" ? "📷 Image Preview" : "🔗 Link Preview"}
-                </div>
+              {messageType === "template" ? (
+                <>
+                  <div className="flex items-center gap-2 mb-2">
+                    <FileText className="h-4 w-4 text-primary" />
+                    <span className="text-xs font-medium text-primary">Template Message</span>
+                  </div>
+                  <p className="text-sm font-medium text-foreground">
+                    {templateName || "Select a template..."}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Language: {templateLanguage}
+                  </p>
+                  {templateVariables.length > 0 && (
+                    <div className="mt-2 pt-2 border-t border-border">
+                      <p className="text-xs text-muted-foreground">
+                        Variables: {templateVariables.map((v, i) => `{{${i + 1}}}=${v.value}`).join(", ")}
+                      </p>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {mediaUrl && (messageType === "image" || messageType === "link") && (
+                    <div className="mb-2 rounded-lg bg-secondary h-32 flex items-center justify-center text-muted-foreground text-sm">
+                      {messageType === "image" ? "📷 Image Preview" : "🔗 Link Preview"}
+                    </div>
+                  )}
+                  <p className="text-sm text-foreground whitespace-pre-wrap">
+                    {message || "Your message of hope will appear here..."}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-2">Reply STOP to unsubscribe</p>
+                </>
               )}
-              <p className="text-sm text-foreground whitespace-pre-wrap">
-                {message || "Your message of hope will appear here..."}
-              </p>
-              <p className="text-xs text-muted-foreground mt-2">Reply STOP to unsubscribe</p>
               <p className="text-xs text-muted-foreground mt-2 text-right">
                 {scheduledFor ? format(scheduledFor, "MMM d, h:mm a") : "Just now"}
               </p>

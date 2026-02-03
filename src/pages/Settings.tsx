@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Settings as SettingsIcon,
   Shield,
@@ -12,6 +12,7 @@ import {
   EyeOff,
   CheckCircle,
   Loader2,
+  FileText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,14 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { useWhatsAppSettings } from "@/hooks/useWhatsAppSettings";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 const settingsSections = [
   { id: "general", label: "General", icon: SettingsIcon },
@@ -29,6 +38,17 @@ const settingsSections = [
   { id: "language", label: "Languages", icon: Globe },
 ];
 
+const LANGUAGE_CODES = [
+  { code: "en_US", label: "English (US)" },
+  { code: "en_GB", label: "English (UK)" },
+  { code: "ta", label: "Tamil" },
+  { code: "hi", label: "Hindi" },
+  { code: "es", label: "Spanish" },
+  { code: "pt_BR", label: "Portuguese (Brazil)" },
+  { code: "ar", label: "Arabic" },
+  { code: "fr", label: "French" },
+];
+
 export default function Settings() {
   const [activeSection, setActiveSection] = useState("general");
   const [accessToken, setAccessToken] = useState("");
@@ -36,6 +56,25 @@ export default function Settings() {
   const [isSavingToken, setIsSavingToken] = useState(false);
   const [tokenSaved, setTokenSaved] = useState(false);
   const { toast } = useToast();
+
+  const { 
+    settings, 
+    isLoading: settingsLoading, 
+    updateMultipleSettings,
+    defaultTemplateName,
+    defaultTemplateLanguage,
+  } = useWhatsAppSettings();
+
+  // Local state for template settings
+  const [localTemplateName, setLocalTemplateName] = useState(defaultTemplateName);
+  const [localTemplateLanguage, setLocalTemplateLanguage] = useState(defaultTemplateLanguage);
+  const [isSavingTemplateSettings, setIsSavingTemplateSettings] = useState(false);
+
+  // Update local state when settings load
+  useEffect(() => {
+    setLocalTemplateName(defaultTemplateName);
+    setLocalTemplateLanguage(defaultTemplateLanguage);
+  }, [defaultTemplateName, defaultTemplateLanguage]);
 
   const handleSaveToken = async () => {
     if (!accessToken.trim()) {
@@ -278,6 +317,93 @@ export default function Settings() {
                     </p>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            {/* Default Template Settings */}
+            <div className="rounded-xl border border-border bg-card p-6">
+              <div className="flex items-center gap-2 mb-4">
+                <FileText className="h-5 w-5 text-primary" />
+                <h3 className="text-lg font-semibold text-foreground">
+                  Default Template Settings
+                </h3>
+              </div>
+              <p className="text-sm text-muted-foreground mb-6">
+                Configure the default WhatsApp template used when initiating conversations 
+                outside the 24-hour messaging window.
+              </p>
+              
+              <div className="space-y-4">
+                <div>
+                  <label className="text-sm font-medium text-foreground mb-2 block">
+                    Default Template Name
+                  </label>
+                  <Input 
+                    value={localTemplateName}
+                    onChange={(e) => setLocalTemplateName(e.target.value)}
+                    placeholder="hello_world"
+                    className="font-mono"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    The template name as registered in Meta Business Suite
+                  </p>
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-foreground mb-2 block">
+                    Default Template Language
+                  </label>
+                  <Select
+                    value={localTemplateLanguage}
+                    onValueChange={setLocalTemplateLanguage}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select language" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {LANGUAGE_CODES.map((lang) => (
+                        <SelectItem key={lang.code} value={lang.code}>
+                          {lang.label} ({lang.code})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button 
+                  onClick={async () => {
+                    setIsSavingTemplateSettings(true);
+                    try {
+                      await updateMultipleSettings.mutateAsync([
+                        { key: "default_template_name", value: localTemplateName },
+                        { key: "default_template_language", value: localTemplateLanguage },
+                      ]);
+                    } finally {
+                      setIsSavingTemplateSettings(false);
+                    }
+                  }}
+                  disabled={isSavingTemplateSettings || settingsLoading}
+                  className="gradient-flame text-white border-0"
+                >
+                  {isSavingTemplateSettings ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="h-4 w-4 mr-2" />
+                      Save Template Settings
+                    </>
+                  )}
+                </Button>
+              </div>
+
+              <div className="mt-6 p-4 rounded-lg bg-primary/5 border border-primary/20">
+                <p className="text-xs text-muted-foreground">
+                  <strong className="text-foreground">24-Hour Window:</strong> WhatsApp requires 
+                  template messages to initiate conversations. When sending to a contact outside 
+                  the 24-hour messaging window, the default template is sent first, followed by 
+                  your actual message.
+                </p>
               </div>
             </div>
 
