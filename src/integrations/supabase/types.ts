@@ -20,6 +20,7 @@ export type Database = {
           created_at: string
           group_name: string
           id: string
+          last_whatsapp_interaction_at: string | null
           name: string
           notes: string | null
           phone: string
@@ -30,6 +31,7 @@ export type Database = {
           created_at?: string
           group_name?: string
           id?: string
+          last_whatsapp_interaction_at?: string | null
           name?: string
           notes?: string | null
           phone: string
@@ -40,6 +42,7 @@ export type Database = {
           created_at?: string
           group_name?: string
           id?: string
+          last_whatsapp_interaction_at?: string | null
           name?: string
           notes?: string | null
           phone?: string
@@ -221,6 +224,30 @@ export type Database = {
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
           user_id?: string
+        }
+        Relationships: []
+      }
+      whatsapp_settings: {
+        Row: {
+          created_at: string
+          id: string
+          setting_key: string
+          setting_value: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          setting_key: string
+          setting_value: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          setting_key?: string
+          setting_value?: string
+          updated_at?: string
         }
         Relationships: []
       }

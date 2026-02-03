@@ -6,6 +6,19 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
+interface TemplateComponent {
+  type: string;
+  parameters?: Array<{
+    type: string;
+    text?: string;
+    currency?: { fallback_value: string };
+    date_time?: { fallback_value: string };
+    image?: { link: string };
+    document?: { link: string };
+    video?: { link: string };
+  }>;
+}
+
 interface SendRequest {
   messageId: string;
   contacts: Array<{
@@ -13,14 +26,18 @@ interface SendRequest {
     phone: string;
   }>;
   content: string;
-  type: "text" | "image" | "link";
+  type: "text" | "image" | "link" | "template";
   mediaUrl?: string;
+  templateName?: string;
+  templateLanguage?: string;
+  templateComponents?: TemplateComponent[];
   retryFailedOnly?: boolean;
 }
 
 const META_API_BASE = "https://graph.facebook.com/v19.0";
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 1000;
+const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 // Strip phone to digits only (no +, no spaces, no dashes)
 function cleanPhoneNumber(phone: string): string {
@@ -72,6 +89,83 @@ function safeLog(level: "info" | "warn" | "error", message: string, context?: Re
   console[level](logMessage);
 }
 
+// Send a template message
+async function sendTemplateMessage(
+  phone: string,
+  templateName: string,
+  languageCode: string,
+  accessToken: string,
+  phoneNumberId: string,
+  components?: TemplateComponent[],
+  retryCount = 0
+): Promise<{ success: boolean; error?: string; retried?: boolean }> {
+  try {
+    const body: Record<string, unknown> = {
+      messaging_product: "whatsapp",
+      to: phone,
+      type: "template",
+      template: {
+        name: templateName,
+        language: { code: languageCode },
+      },
+    };
+
+    // Add components if provided
+    if (components && components.length > 0) {
+      (body.template as Record<string, unknown>).components = components;
+    }
+
+    const response = await fetch(
+      `${META_API_BASE}/${phoneNumberId}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      }
+    );
+
+    if (response.status === 200) {
+      return { success: true, retried: retryCount > 0 };
+    }
+
+    const errorData = await response.json().catch(() => ({}));
+    const errorMessage = sanitizeErrorMessage(
+      errorData?.error?.message ||
+      errorData?.error?.error_user_msg ||
+      `HTTP ${response.status}`
+    );
+
+    const isRetryable =
+      response.status === 429 ||
+      response.status >= 500 ||
+      errorMessage.includes("temporarily");
+
+    if (isRetryable && retryCount < MAX_RETRIES) {
+      safeLog("info", `Retrying template for phone (attempt ${retryCount + 1}/${MAX_RETRIES})`);
+      await delay(RETRY_DELAY_MS * (retryCount + 1));
+      return sendTemplateMessage(phone, templateName, languageCode, accessToken, phoneNumberId, components, retryCount + 1);
+    }
+
+    return { success: false, error: errorMessage, retried: retryCount > 0 };
+  } catch (error) {
+    if (retryCount < MAX_RETRIES) {
+      safeLog("info", `Network retry for template (attempt ${retryCount + 1}/${MAX_RETRIES})`);
+      await delay(RETRY_DELAY_MS * (retryCount + 1));
+      return sendTemplateMessage(phone, templateName, languageCode, accessToken, phoneNumberId, components, retryCount + 1);
+    }
+
+    return {
+      success: false,
+      error: sanitizeErrorMessage(error),
+      retried: retryCount > 0,
+    };
+  }
+}
+
+// Send a regular message (text/image)
 async function sendWhatsAppMessage(
   phone: string,
   message: string,
@@ -160,6 +254,39 @@ async function sendWhatsAppMessage(
   }
 }
 
+// Check if contact is outside 24-hour window
+function isOutside24HourWindow(lastInteractionAt: string | null): boolean {
+  if (!lastInteractionAt) return true;
+  
+  const lastInteraction = new Date(lastInteractionAt).getTime();
+  const now = Date.now();
+  
+  return (now - lastInteraction) > TWENTY_FOUR_HOURS_MS;
+}
+
+// Get default template settings from database
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function getDefaultTemplateSettings(
+  supabase: any
+): Promise<{ templateName: string; templateLanguage: string }> {
+  const { data } = await supabase
+    .from("whatsapp_settings")
+    .select("setting_key, setting_value");
+
+  const settings: Record<string, string> = {};
+  if (data && Array.isArray(data)) {
+    for (const row of data) {
+      const r = row as { setting_key: string; setting_value: string };
+      settings[r.setting_key] = r.setting_value;
+    }
+  }
+
+  return {
+    templateName: settings.default_template_name || "hello_world",
+    templateLanguage: settings.default_template_language || "en_US",
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -226,18 +353,41 @@ Deno.serve(async (req) => {
     const supabase = supabaseAdmin;
 
     const body: SendRequest = await req.json();
-    const { messageId, contacts, content, type, mediaUrl, retryFailedOnly } = body;
+    const { 
+      messageId, 
+      contacts, 
+      content, 
+      type, 
+      mediaUrl, 
+      templateName, 
+      templateLanguage, 
+      templateComponents,
+      retryFailedOnly 
+    } = body;
 
-    if (!messageId || !contacts || !content) {
+    if (!messageId || !contacts) {
       throw new Error("Missing required fields");
     }
+
+    // For template type, validate template name exists
+    if (type === "template" && !templateName) {
+      throw new Error("Template name is required for template messages");
+    }
+
+    // For non-template types, validate content
+    if (type !== "template" && !content) {
+      throw new Error("Content is required for non-template messages");
+    }
+
+    // Get default template settings for auto-template logic
+    const defaultTemplate = await getDefaultTemplateSettings(supabase);
 
     // SECURITY: Server-side filter to exclude inactive/stopped contacts
     // This is a safety measure in case frontend sends inactive contacts
     const contactIds = contacts.map(c => c.id);
     const { data: activeContacts, error: contactsError } = await supabase
       .from("contacts")
-      .select("id, phone")
+      .select("id, phone, last_whatsapp_interaction_at")
       .in("id", contactIds)
       .eq("active", true);
 
@@ -246,11 +396,13 @@ Deno.serve(async (req) => {
       throw new Error("Failed to verify contact status");
     }
 
-    // Create a set of active contact IDs for quick lookup
-    const activeContactIds = new Set(activeContacts?.map(c => c.id) || []);
+    // Create a map of contact data for quick lookup
+    const contactDataMap = new Map(
+      (activeContacts || []).map(c => [c.id, c])
+    );
     
     // Filter contacts to only include active ones
-    const verifiedContacts = contacts.filter(c => activeContactIds.has(c.id));
+    const verifiedContacts = contacts.filter(c => contactDataMap.has(c.id));
     
     const skippedCount = contacts.length - verifiedContacts.length;
     if (skippedCount > 0) {
@@ -270,6 +422,7 @@ Deno.serve(async (req) => {
       error?: string;
       status: "pending" | "sent" | "failed";
       retried?: boolean;
+      templateSent?: boolean;
     }> = [];
 
     let sentCount = 0;
@@ -299,20 +452,79 @@ Deno.serve(async (req) => {
 
     // Process each contact
     for (const contact of contactsToProcess) {
-      const messageWithUnsubscribe = `${content}\n\nReply STOP to unsubscribe`;
       const cleanedPhone = cleanPhoneNumber(contact.phone);
+      const contactData = contactDataMap.get(contact.id);
+      let templateSentFirst = false;
 
-      safeLog("info", "Sending message to contact");
-      const result = await sendWhatsAppMessage(
-        cleanedPhone,
-        messageWithUnsubscribe,
-        accessToken,
-        phoneNumberId,
-        type || "text",
-        mediaUrl
-      );
+      // Check if we need to send auto-template first (for non-template messages)
+      if (type !== "template") {
+        const needsAutoTemplate = isOutside24HourWindow(contactData?.last_whatsapp_interaction_at);
+        
+        if (needsAutoTemplate) {
+          safeLog("info", "Contact outside 24h window, sending template first");
+          
+          const templateResult = await sendTemplateMessage(
+            cleanedPhone,
+            defaultTemplate.templateName,
+            defaultTemplate.templateLanguage,
+            accessToken,
+            phoneNumberId
+          );
+
+          if (templateResult.success) {
+            templateSentFirst = true;
+            safeLog("info", "Auto-template sent successfully");
+            
+            // Update last interaction timestamp
+            await supabase
+              .from("contacts")
+              .update({ last_whatsapp_interaction_at: new Date().toISOString() })
+              .eq("id", contact.id);
+            
+            // Small delay before sending actual message
+            await delay(500);
+          } else {
+            safeLog("warn", "Auto-template failed, attempting to send message anyway", { error: templateResult.error });
+          }
+        }
+      }
+
+      let result: { success: boolean; error?: string; retried?: boolean };
+
+      if (type === "template") {
+        // Direct template message
+        result = await sendTemplateMessage(
+          cleanedPhone,
+          templateName!,
+          templateLanguage || "en_US",
+          accessToken,
+          phoneNumberId,
+          templateComponents
+        );
+      } else {
+        // Regular message (text/image/link)
+        const messageWithUnsubscribe = `${content}\n\nReply STOP to unsubscribe`;
+        
+        safeLog("info", "Sending message to contact");
+        result = await sendWhatsAppMessage(
+          cleanedPhone,
+          messageWithUnsubscribe,
+          accessToken,
+          phoneNumberId,
+          type || "text",
+          mediaUrl
+        );
+      }
 
       const status = result.success ? "sent" : "failed";
+
+      // Update last interaction timestamp on success
+      if (result.success) {
+        await supabase
+          .from("contacts")
+          .update({ last_whatsapp_interaction_at: new Date().toISOString() })
+          .eq("id", contact.id);
+      }
 
       // Update or insert log entry
       if (retryFailedOnly) {
@@ -340,7 +552,7 @@ Deno.serve(async (req) => {
 
       if (result.success) {
         sentCount++;
-        safeLog("info", `Message sent successfully${result.retried ? " (after retry)" : ""}`);
+        safeLog("info", `Message sent successfully${result.retried ? " (after retry)" : ""}${templateSentFirst ? " (template sent first)" : ""}`);
       } else {
         failedCount++;
         safeLog("warn", "Message failed", { error: result.error });
@@ -353,6 +565,7 @@ Deno.serve(async (req) => {
         error: result.error,
         status,
         retried: result.retried,
+        templateSent: templateSentFirst,
       });
     }
 
