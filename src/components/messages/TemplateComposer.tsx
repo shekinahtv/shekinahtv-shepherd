@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Plus, Trash2, FileText } from "lucide-react";
+import { Plus, Trash2, FileText, Loader2, AlertCircle } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -10,6 +10,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useWhatsAppTemplates, WhatsAppTemplate } from "@/hooks/useWhatsAppTemplates";
+import { Badge } from "@/components/ui/badge";
 
 interface TemplateVariable {
   type: "text" | "currency" | "date_time" | "image" | "document" | "video";
@@ -26,25 +28,6 @@ interface TemplateComposerProps {
   disabled?: boolean;
 }
 
-const COMMON_TEMPLATES = [
-  { name: "hello_world", description: "Simple greeting template" },
-  { name: "welcome_message", description: "Welcome new contacts" },
-  { name: "daily_devotion", description: "Daily scripture message" },
-  { name: "event_reminder", description: "Upcoming event notification" },
-  { name: "prayer_request", description: "Prayer request follow-up" },
-];
-
-const LANGUAGE_CODES = [
-  { code: "en_US", label: "English (US)" },
-  { code: "en_GB", label: "English (UK)" },
-  { code: "ta", label: "Tamil" },
-  { code: "hi", label: "Hindi" },
-  { code: "es", label: "Spanish" },
-  { code: "pt_BR", label: "Portuguese (Brazil)" },
-  { code: "ar", label: "Arabic" },
-  { code: "fr", label: "French" },
-];
-
 export function TemplateComposer({
   templateName,
   onTemplateNameChange,
@@ -54,7 +37,32 @@ export function TemplateComposer({
   onVariablesChange,
   disabled = false,
 }: TemplateComposerProps) {
-  const [showCustomTemplate, setShowCustomTemplate] = useState(false);
+  const { templates, templatesByName, uniqueTemplateNames, isLoading } = useWhatsAppTemplates();
+  const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
+
+  // Find templates for selected name
+  const availableLanguages = templateName ? templatesByName[templateName] || [] : [];
+
+  // Update selected template when name or language changes
+  useEffect(() => {
+    if (templateName && languageCode) {
+      const template = templates.find(
+        t => t.name === templateName && t.language === languageCode
+      );
+      setSelectedTemplate(template || null);
+    } else {
+      setSelectedTemplate(null);
+    }
+  }, [templateName, languageCode, templates]);
+
+  // When template name changes, auto-select first available language
+  const handleTemplateNameChange = (name: string) => {
+    onTemplateNameChange(name);
+    const templatesForName = templatesByName[name] || [];
+    if (templatesForName.length > 0) {
+      onLanguageCodeChange(templatesForName[0].language);
+    }
+  };
 
   const addVariable = () => {
     onVariablesChange([...variables, { type: "text", value: "" }]);
@@ -70,91 +78,124 @@ export function TemplateComposer({
     onVariablesChange(updated);
   };
 
+  const getCategoryColor = (category: string) => {
+    switch (category) {
+      case "marketing":
+        return "bg-purple-500/10 text-purple-600 border-purple-500/30";
+      case "utility":
+        return "bg-blue-500/10 text-blue-600 border-blue-500/30";
+      case "authentication":
+        return "bg-green-500/10 text-green-600 border-green-500/30";
+      default:
+        return "bg-muted text-muted-foreground";
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center py-8">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        <span className="ml-2 text-sm text-muted-foreground">Loading templates...</span>
+      </div>
+    );
+  }
+
+  if (templates.length === 0) {
+    return (
+      <div className="text-center py-6 space-y-3">
+        <AlertCircle className="h-8 w-8 text-amber-500 mx-auto" />
+        <div>
+          <p className="text-sm font-medium text-foreground">No Templates Found</p>
+          <p className="text-xs text-muted-foreground mt-1">
+            Go to Settings → WhatsApp API and click "Sync Templates from Meta" to load your approved templates.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {/* Template Name */}
+      {/* Template Name Dropdown */}
       <div className="space-y-2">
         <Label htmlFor="template-name" className="text-sm font-medium">
           Template Name
         </Label>
-        <div className="space-y-2">
-          <Select
-            value={showCustomTemplate ? "custom" : templateName}
-            onValueChange={(value) => {
-              if (value === "custom") {
-                setShowCustomTemplate(true);
-                onTemplateNameChange("");
-              } else {
-                setShowCustomTemplate(false);
-                onTemplateNameChange(value);
-              }
-            }}
-            disabled={disabled}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder="Select a template" />
-            </SelectTrigger>
-            <SelectContent>
-              {COMMON_TEMPLATES.map((template) => (
-                <SelectItem key={template.name} value={template.name}>
+        <Select
+          value={templateName}
+          onValueChange={handleTemplateNameChange}
+          disabled={disabled}
+        >
+          <SelectTrigger>
+            <SelectValue placeholder="Select a template" />
+          </SelectTrigger>
+          <SelectContent>
+            {uniqueTemplateNames.map((name) => {
+              const firstTemplate = templatesByName[name][0];
+              return (
+                <SelectItem key={name} value={name}>
                   <div className="flex items-center gap-2">
                     <FileText className="h-4 w-4" />
-                    <div>
-                      <span className="font-medium">{template.name}</span>
-                      <span className="text-xs text-muted-foreground ml-2">
-                        — {template.description}
-                      </span>
-                    </div>
+                    <span className="font-medium">{name}</span>
+                    <Badge 
+                      variant="outline" 
+                      className={`text-xs ${getCategoryColor(firstTemplate.category)}`}
+                    >
+                      {firstTemplate.category}
+                    </Badge>
                   </div>
                 </SelectItem>
-              ))}
-              <SelectItem value="custom">
-                <span className="text-primary">Enter custom template name...</span>
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          
-          {showCustomTemplate && (
-            <Input
-              id="template-name"
-              value={templateName}
-              onChange={(e) => onTemplateNameChange(e.target.value)}
-              placeholder="your_template_name"
-              disabled={disabled}
-              className="font-mono"
-            />
-          )}
-        </div>
+              );
+            })}
+          </SelectContent>
+        </Select>
         <p className="text-xs text-muted-foreground">
-          Use the exact name from your Meta Business approved templates
+          Showing {uniqueTemplateNames.length} approved templates from Meta
         </p>
       </div>
 
-      {/* Language Code */}
+      {/* Language Code Dropdown */}
       <div className="space-y-2">
         <Label htmlFor="language-code" className="text-sm font-medium">
-          Language Code
+          Language
         </Label>
         <Select
           value={languageCode}
           onValueChange={onLanguageCodeChange}
-          disabled={disabled}
+          disabled={disabled || availableLanguages.length === 0}
         >
           <SelectTrigger>
             <SelectValue placeholder="Select language" />
           </SelectTrigger>
           <SelectContent>
-            {LANGUAGE_CODES.map((lang) => (
-              <SelectItem key={lang.code} value={lang.code}>
-                {lang.label} ({lang.code})
+            {availableLanguages.map((template) => (
+              <SelectItem key={template.language} value={template.language}>
+                {template.language}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">
-          Must match the language of your approved template
-        </p>
+        {availableLanguages.length > 1 && (
+          <p className="text-xs text-muted-foreground">
+            {availableLanguages.length} language versions available
+          </p>
+        )}
       </div>
+
+      {/* Template Preview */}
+      {selectedTemplate?.body_text && (
+        <div className="space-y-2">
+          <Label className="text-sm font-medium">Template Preview</Label>
+          <div className="p-4 rounded-lg bg-muted/50 border border-border">
+            <p className="text-sm text-foreground whitespace-pre-wrap">
+              {selectedTemplate.body_text}
+            </p>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            This is the template body as registered with Meta. Variables shown as {"{{1}}"}, {"{{2}}"}, etc.
+          </p>
+        </div>
+      )}
 
       {/* Template Variables */}
       <div className="space-y-2">
@@ -230,7 +271,7 @@ export function TemplateComposer({
         <p className="text-xs text-muted-foreground">
           <strong className="text-foreground">About Template Messages:</strong> WhatsApp requires 
           approved template messages to initiate conversations outside the 24-hour window. 
-          Templates must be pre-approved in your Meta Business Suite.
+          Only templates approved in your Meta Business Suite are shown here.
         </p>
       </div>
     </div>
