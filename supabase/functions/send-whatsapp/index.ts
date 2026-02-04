@@ -104,16 +104,13 @@ async function sendTemplateMessage(
       messaging_product: "whatsapp",
       to: phone,
       type: "template",
+      recipient_type: "individual",
       template: {
         name: templateName,
         language: { code: languageCode },
+        components: components || [],
       },
     };
-
-    // Add components if provided
-    if (components && components.length > 0) {
-      (body.template as Record<string, unknown>).components = components;
-    }
 
     const response = await fetch(
       `${META_API_BASE}/${phoneNumberId}/messages`,
