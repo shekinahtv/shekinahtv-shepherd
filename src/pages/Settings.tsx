@@ -13,6 +13,7 @@ import {
   CheckCircle,
   Loader2,
   FileText,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useWhatsAppSettings } from "@/hooks/useWhatsAppSettings";
+import { useWhatsAppTemplates } from "@/hooks/useWhatsAppTemplates";
 import {
   Select,
   SelectContent,
@@ -64,6 +66,8 @@ export default function Settings() {
     defaultTemplateName,
     defaultTemplateLanguage,
   } = useWhatsAppSettings();
+
+  const { templates, syncTemplates, isSyncing } = useWhatsAppTemplates();
 
   // Local state for template settings
   const [localTemplateName, setLocalTemplateName] = useState(defaultTemplateName);
@@ -317,6 +321,51 @@ export default function Settings() {
                     </p>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            {/* Sync Templates from Meta */}
+            <div className="rounded-xl border border-border bg-card p-6">
+              <div className="flex items-center gap-2 mb-4">
+                <RefreshCw className="h-5 w-5 text-primary" />
+                <h3 className="text-lg font-semibold text-foreground">
+                  Sync Templates from Meta
+                </h3>
+              </div>
+              <p className="text-sm text-muted-foreground mb-6">
+                Fetch your approved WhatsApp templates from Meta Business Suite. 
+                This will update the template list available when sending messages.
+              </p>
+              
+              <div className="flex items-center gap-4">
+                <Button 
+                  onClick={() => syncTemplates.mutate()}
+                  disabled={isSyncing}
+                  className="gradient-flame text-white border-0"
+                >
+                  {isSyncing ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Syncing...
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="h-4 w-4 mr-2" />
+                      Sync Templates from Meta
+                    </>
+                  )}
+                </Button>
+                <span className="text-sm text-muted-foreground">
+                  {templates.length} templates synced
+                </span>
+              </div>
+
+              <div className="mt-4 p-4 rounded-lg bg-muted/50 border border-border">
+                <p className="text-xs text-muted-foreground">
+                  <strong className="text-foreground">Note:</strong> Only APPROVED templates 
+                  from your Meta WhatsApp Business Account will be synced. Make sure you have 
+                  configured the WHATSAPP_BUSINESS_ACCOUNT_ID secret.
+                </p>
               </div>
             </div>
 

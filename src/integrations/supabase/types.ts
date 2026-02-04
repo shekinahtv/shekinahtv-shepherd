@@ -251,6 +251,36 @@ export type Database = {
         }
         Relationships: []
       }
+      whatsapp_templates: {
+        Row: {
+          body_text: string | null
+          category: string
+          created_at: string
+          id: string
+          language: string
+          name: string
+          updated_at: string
+        }
+        Insert: {
+          body_text?: string | null
+          category?: string
+          created_at?: string
+          id?: string
+          language: string
+          name: string
+          updated_at?: string
+        }
+        Update: {
+          body_text?: string | null
+          category?: string
+          created_at?: string
+          id?: string
+          language?: string
+          name?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
