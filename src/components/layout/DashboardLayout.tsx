@@ -3,8 +3,8 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard,
   Users,
+   Tags,
   MessageSquare,
-  Calendar,
   BarChart3,
   Settings,
   Menu,
@@ -25,6 +25,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { icon: LayoutDashboard, label: "Dashboard", href: "/" },
   { icon: Users, label: "Contacts", href: "/contacts" },
+   { icon: Tags, label: "Groups", href: "/groups" },
   { icon: MessageSquare, label: "Messages", href: "/messages" },
   { icon: BarChart3, label: "Analytics", href: "/analytics" },
   { icon: Settings, label: "Settings", href: "/settings" },
