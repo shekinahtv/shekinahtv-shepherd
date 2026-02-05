@@ -14,6 +14,7 @@ import {
   Loader2,
   FileText,
   RefreshCw,
+  Database,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,6 +66,9 @@ export default function Settings() {
     updateMultipleSettings,
     defaultTemplateName,
     defaultTemplateLanguage,
+    whatsappAccessToken,
+    whatsappPhoneNumberId,
+    whatsappWabaId,
   } = useWhatsAppSettings();
 
   const { templates, syncTemplates, isSyncing } = useWhatsAppTemplates();
@@ -74,11 +78,76 @@ export default function Settings() {
   const [localTemplateLanguage, setLocalTemplateLanguage] = useState(defaultTemplateLanguage);
   const [isSavingTemplateSettings, setIsSavingTemplateSettings] = useState(false);
 
+  // Local state for WhatsApp credentials
+  const [localAccessToken, setLocalAccessToken] = useState("");
+  const [localPhoneNumberId, setLocalPhoneNumberId] = useState("");
+  const [localWabaId, setLocalWabaId] = useState("");
+  const [showCredentials, setShowCredentials] = useState(false);
+  const [isSavingCredentials, setIsSavingCredentials] = useState(false);
+
   // Update local state when settings load
   useEffect(() => {
     setLocalTemplateName(defaultTemplateName);
     setLocalTemplateLanguage(defaultTemplateLanguage);
   }, [defaultTemplateName, defaultTemplateLanguage]);
+
+  // Update credential state when settings load
+  useEffect(() => {
+    setLocalAccessToken(whatsappAccessToken);
+    setLocalPhoneNumberId(whatsappPhoneNumberId);
+    setLocalWabaId(whatsappWabaId);
+  }, [whatsappAccessToken, whatsappPhoneNumberId, whatsappWabaId]);
+
+  const handleSaveCredentials = async () => {
+    if (!localAccessToken.trim()) {
+      toast({
+        title: "Access Token Required",
+        description: "Please enter a valid WhatsApp access token.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (!localPhoneNumberId.trim()) {
+      toast({
+        title: "Phone Number ID Required",
+        description: "Please enter your WhatsApp Phone Number ID.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (!localWabaId.trim()) {
+      toast({
+        title: "WABA ID Required",
+        description: "Please enter your WhatsApp Business Account ID.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsSavingCredentials(true);
+    try {
+      await updateMultipleSettings.mutateAsync([
+        { key: "whatsapp_access_token", value: localAccessToken },
+        { key: "whatsapp_phone_number_id", value: localPhoneNumberId },
+        { key: "whatsapp_waba_id", value: localWabaId },
+      ]);
+      toast({
+        title: "Credentials Saved",
+        description: "WhatsApp API credentials have been updated successfully.",
+      });
+    } catch (error) {
+      console.error("Error saving credentials:", error);
+      toast({
+        title: "Failed to Save Credentials",
+        description: "There was an error saving the credentials. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSavingCredentials(false);
+    }
+  };
 
   const handleSaveToken = async () => {
     if (!accessToken.trim()) {
@@ -207,14 +276,139 @@ export default function Settings() {
 
         {activeSection === "whatsapp" && (
           <div className="space-y-6">
+            {/* WhatsApp Credentials Configuration */}
+            <div className="rounded-xl border border-border bg-card p-6">
+              <div className="flex items-center gap-2 mb-4">
+                <Database className="h-5 w-5 text-primary" />
+                <h3 className="text-lg font-semibold text-foreground">
+                  WhatsApp API Credentials
+                </h3>
+              </div>
+              <p className="text-sm text-muted-foreground mb-6">
+                Configure your WhatsApp Cloud API credentials. These values are stored in the database 
+                and can be updated anytime without needing to restart the service.
+              </p>
+
+              <div className="space-y-4">
+                <div>
+                  <label className="text-sm font-medium text-foreground mb-2 block">
+                    Access Token
+                  </label>
+                  <div className="relative">
+                    <Input
+                      type={showCredentials ? "text" : "password"}
+                      value={localAccessToken}
+                      onChange={(e) => setLocalAccessToken(e.target.value)}
+                      placeholder="EAAxxxxxxxxxxxxxxxxxxxxxxxx..."
+                      className="pr-10 font-mono text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCredentials(!showCredentials)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    >
+                      {showCredentials ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Your Meta WhatsApp Cloud API access token
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-sm font-medium text-foreground mb-2 block">
+                    Phone Number ID
+                  </label>
+                  <Input
+                    type={showCredentials ? "text" : "password"}
+                    value={localPhoneNumberId}
+                    onChange={(e) => setLocalPhoneNumberId(e.target.value)}
+                    placeholder="1234567890123456"
+                    className="font-mono text-sm"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    The Phone Number ID from your WhatsApp Business API setup
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-sm font-medium text-foreground mb-2 block">
+                    WhatsApp Business Account ID (WABA ID)
+                  </label>
+                  <Input
+                    type={showCredentials ? "text" : "password"}
+                    value={localWabaId}
+                    onChange={(e) => setLocalWabaId(e.target.value)}
+                    placeholder="9876543210987654"
+                    className="font-mono text-sm"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Your WhatsApp Business Account ID (used for template sync)
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3 pt-2">
+                  <Button 
+                    onClick={handleSaveCredentials}
+                    disabled={isSavingCredentials || settingsLoading}
+                    className="gradient-flame text-white border-0"
+                  >
+                    {isSavingCredentials ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        Saving...
+                      </>
+                    ) : (
+                      <>
+                        <Save className="h-4 w-4 mr-2" />
+                        Save Credentials
+                      </>
+                    )}
+                  </Button>
+                  <Button 
+                    variant="outline" 
+                    size="sm"
+                    onClick={() => window.open('https://business.facebook.com/latest/whatsapp_manager/', '_blank')}
+                  >
+                    <ExternalLink className="h-4 w-4 mr-2" />
+                    Open Meta Business Suite
+                  </Button>
+                </div>
+              </div>
+
+              <div className="mt-6 p-4 rounded-lg bg-primary/5 border border-primary/20">
+                <p className="text-xs text-muted-foreground">
+                  <strong className="text-foreground">Where to find these values:</strong> Go to 
+                  Meta Business Suite → WhatsApp Manager → API Setup. The Phone Number ID and 
+                  Access Token are shown there. The WABA ID can be found in your business settings.
+                </p>
+              </div>
+
+              {(whatsappAccessToken || whatsappPhoneNumberId || whatsappWabaId) && (
+                <div className="mt-4 p-4 rounded-lg bg-primary/10 border border-primary/20">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle className="h-4 w-4 text-primary" />
+                    <span className="text-sm font-medium text-foreground">Credentials Configured</span>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    WhatsApp API credentials are stored in the database and active.
+                  </p>
+                </div>
+              )}
+            </div>
+
             {/* Token Update Section */}
             <div className="rounded-xl border border-border bg-card p-6">
               <h3 className="text-lg font-semibold text-foreground mb-4">
-                Update WhatsApp Access Token
+                Quick Token Update (Legacy)
               </h3>
               <p className="text-sm text-muted-foreground mb-6">
-                Enter a new Meta WhatsApp Cloud API access token to replace the current one.
-                Tokens can be generated from the Meta Business Suite.
+                This is a legacy method that updates the token in secrets. 
+                For easier management, use the credentials section above instead.
               </p>
 
               <div className="space-y-4">
@@ -307,9 +501,9 @@ export default function Settings() {
                 </div>
               </div>
 
-              <div className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/20">
+              <div className="p-4 rounded-lg bg-destructive/10 border border-destructive/20">
                 <div className="flex items-start gap-3">
-                  <AlertTriangle className="h-5 w-5 text-amber-600 mt-0.5" />
+                  <AlertTriangle className="h-5 w-5 text-destructive mt-0.5" />
                   <div>
                     <p className="text-sm font-medium text-foreground">
                       Token Rotation Reminder

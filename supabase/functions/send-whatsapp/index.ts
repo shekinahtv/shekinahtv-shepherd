@@ -39,6 +39,13 @@ const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
+// WhatsApp credentials structure
+interface WhatsAppCredentials {
+  accessToken: string;
+  phoneNumberId: string;
+  wabaId: string;
+}
+
 // Strip phone to digits only (no +, no spaces, no dashes)
 function cleanPhoneNumber(phone: string): string {
   return phone.replace(/\D/g, "");
@@ -284,32 +291,35 @@ async function getDefaultTemplateSettings(
   };
 }
 
+// Get WhatsApp credentials from database with fallback to environment variables
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function getWhatsAppCredentials(supabase: any): Promise<WhatsAppCredentials> {
+  const { data } = await supabase
+    .from("whatsapp_settings")
+    .select("setting_key, setting_value");
+
+  const settings: Record<string, string> = {};
+  if (data && Array.isArray(data)) {
+    for (const row of data) {
+      const r = row as { setting_key: string; setting_value: string };
+      settings[r.setting_key] = r.setting_value;
+    }
+  }
+
+  // Get from DB or fallback to environment variables
+  const accessToken = settings.whatsapp_access_token || Deno.env.get("WHATSAPP_ACCESS_TOKEN") || "";
+  const phoneNumberId = settings.whatsapp_phone_number_id || Deno.env.get("WHATSAPP_PHONE_NUMBER_ID") || "";
+  const wabaId = settings.whatsapp_waba_id || Deno.env.get("WHATSAPP_BUSINESS_ACCOUNT_ID") || "";
+
+  return { accessToken, phoneNumberId, wabaId };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    // Validate token exists at startup - never log the token value
-    const accessToken = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
-    if (!accessToken) {
-      safeLog("error", "WhatsApp access token not configured");
-      throw new Error("WhatsApp service configuration error");
-    }
-    
-    // Get Phone Number ID from environment
-    const phoneNumberId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
-    if (!phoneNumberId) {
-      safeLog("error", "WhatsApp Phone Number ID not configured");
-      throw new Error("WhatsApp service configuration error");
-    }
-    
-    // Basic token format validation without exposing value
-    if (accessToken.length < 50) {
-      safeLog("error", "WhatsApp access token appears malformed");
-      throw new Error("WhatsApp service configuration error");
-    }
-
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -348,6 +358,24 @@ Deno.serve(async (req) => {
     
     // Use service role client for subsequent operations
     const supabase = supabaseAdmin;
+
+    // Get WhatsApp credentials from DB with fallback to env
+    const credentials = await getWhatsAppCredentials(supabase);
+    
+    if (!credentials.accessToken) {
+      safeLog("error", "WhatsApp access token not configured");
+      throw new Error("WhatsApp service configuration error - no access token");
+    }
+    
+    if (!credentials.phoneNumberId) {
+      safeLog("error", "WhatsApp Phone Number ID not configured");
+      throw new Error("WhatsApp service configuration error - no phone number ID");
+    }
+    
+    if (credentials.accessToken.length < 50) {
+      safeLog("error", "WhatsApp access token appears malformed");
+      throw new Error("WhatsApp service configuration error - invalid token format");
+    }
 
     const body: SendRequest = await req.json();
     const { 
@@ -464,8 +492,8 @@ Deno.serve(async (req) => {
             cleanedPhone,
             defaultTemplate.templateName,
             defaultTemplate.templateLanguage,
-            accessToken,
-            phoneNumberId
+          credentials.accessToken,
+          credentials.phoneNumberId
           );
 
           if (templateResult.success) {
@@ -494,8 +522,8 @@ Deno.serve(async (req) => {
           cleanedPhone,
           templateName!,
           templateLanguage || "en_US",
-          accessToken,
-          phoneNumberId,
+        credentials.accessToken,
+        credentials.phoneNumberId,
           templateComponents
         );
       } else {
@@ -506,8 +534,8 @@ Deno.serve(async (req) => {
         result = await sendWhatsAppMessage(
           cleanedPhone,
           messageWithUnsubscribe,
-          accessToken,
-          phoneNumberId,
+        credentials.accessToken,
+        credentials.phoneNumberId,
           type || "text",
           mediaUrl
         );

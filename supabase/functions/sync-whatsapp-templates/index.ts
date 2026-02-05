@@ -43,22 +43,42 @@ function safeLog(level: "info" | "warn" | "error", message: string, context?: Re
   console[level](logMessage);
 }
 
+// WhatsApp credentials structure
+interface WhatsAppCredentials {
+  accessToken: string;
+  phoneNumberId: string;
+  wabaId: string;
+}
+
+// Get WhatsApp credentials from database with fallback to environment variables
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function getWhatsAppCredentials(supabase: any): Promise<WhatsAppCredentials> {
+  const { data } = await supabase
+    .from("whatsapp_settings")
+    .select("setting_key, setting_value");
+
+  const settings: Record<string, string> = {};
+  if (data && Array.isArray(data)) {
+    for (const row of data) {
+      const r = row as { setting_key: string; setting_value: string };
+      settings[r.setting_key] = r.setting_value;
+    }
+  }
+
+  // Get from DB or fallback to environment variables
+  const accessToken = settings.whatsapp_access_token || Deno.env.get("WHATSAPP_ACCESS_TOKEN") || "";
+  const phoneNumberId = settings.whatsapp_phone_number_id || Deno.env.get("WHATSAPP_PHONE_NUMBER_ID") || "";
+  const wabaId = settings.whatsapp_waba_id || Deno.env.get("WHATSAPP_BUSINESS_ACCOUNT_ID") || "";
+
+  return { accessToken, phoneNumberId, wabaId };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    const accessToken = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
-    if (!accessToken) {
-      throw new Error("WhatsApp access token not configured");
-    }
-
-    const wabaId = Deno.env.get("WHATSAPP_BUSINESS_ACCOUNT_ID");
-    if (!wabaId) {
-      throw new Error("WhatsApp Business Account ID not configured. Please add WHATSAPP_BUSINESS_ACCOUNT_ID in secrets.");
-    }
-
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -90,14 +110,25 @@ Deno.serve(async (req) => {
       throw new Error("Admin privileges required");
     }
 
+    // Get WhatsApp credentials from DB with fallback to env
+    const credentials = await getWhatsAppCredentials(supabaseAdmin);
+    
+    if (!credentials.accessToken) {
+      throw new Error("WhatsApp access token not configured. Please set it in Settings → WhatsApp API.");
+    }
+
+    if (!credentials.wabaId) {
+      throw new Error("WhatsApp Business Account ID not configured. Please set it in Settings → WhatsApp API.");
+    }
+
     safeLog("info", "Starting template sync from Meta API");
 
     // Fetch templates from Meta API
-    const metaUrl = `https://graph.facebook.com/v19.0/${wabaId}/message_templates`;
+    const metaUrl = `https://graph.facebook.com/v19.0/${credentials.wabaId}/message_templates`;
     
     const response = await fetch(metaUrl, {
       headers: {
-        Authorization: `Bearer ${accessToken}`,
+        Authorization: `Bearer ${credentials.accessToken}`,
       },
     });
 

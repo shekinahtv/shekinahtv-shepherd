@@ -113,5 +113,9 @@ export function useWhatsAppSettings() {
     updateMultipleSettings,
     defaultTemplateName: settings.default_template_name || "hello_world",
     defaultTemplateLanguage: settings.default_template_language || "en_US",
+    // WhatsApp credentials from DB
+    whatsappAccessToken: settings.whatsapp_access_token || "",
+    whatsappPhoneNumberId: settings.whatsapp_phone_number_id || "",
+    whatsappWabaId: settings.whatsapp_waba_id || "",
   };
 }
