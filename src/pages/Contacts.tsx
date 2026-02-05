@@ -1,70 +1,77 @@
-import { useState, useRef } from "react";
+ import { useState, useMemo } from "react";
 import {
   Search,
   Upload,
   Plus,
-  Filter,
   MoreVertical,
   Phone,
   CheckCircle,
   XCircle,
-  Loader2,
-  X,
+   Pencil,
+   Download,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+ import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { useContacts, Contact } from "@/hooks/useContacts";
-
-const GROUPS = ["General", "Youth", "Prayer", "Sunday", "Women", "Men", "Choir", "Elders"];
+ import { useGroups } from "@/hooks/useGroups";
+ import { ContactEditDialog } from "@/components/contacts/ContactEditDialog";
+ import { ImportExportDialog } from "@/components/contacts/ImportExportDialog";
+ import { BulkActionsBar } from "@/components/contacts/BulkActionsBar";
+ import { GroupFilter } from "@/components/contacts/GroupFilter";
+ import { useToast } from "@/hooks/use-toast";
 
 export default function Contacts() {
+   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
-  const [groupFilter, setGroupFilter] = useState<string>("all");
+   const [groupFilters, setGroupFilters] = useState<string[]>([]);
   const [selectedContacts, setSelectedContacts] = useState<string[]>([]);
-  const [addDialogOpen, setAddDialogOpen] = useState(false);
-  const [importDialogOpen, setImportDialogOpen] = useState(false);
-  const [newContact, setNewContact] = useState({
-    name: "",
-    phone: "",
-    group_name: "General",
-    notes: "",
-  });
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const { contacts, isLoading, addContact, updateContact, deleteContact, importContacts } = useContacts();
-
-  const filteredContacts = contacts.filter((contact) => {
-    const matchesSearch =
-      contact.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      contact.phone.includes(searchQuery);
-    const matchesGroup = groupFilter === "all" || contact.group_name === groupFilter;
-    return matchesSearch && matchesGroup;
-  });
+   const [editDialogOpen, setEditDialogOpen] = useState(false);
+   const [importExportOpen, setImportExportOpen] = useState(false);
+   const [editingContact, setEditingContact] = useState<Contact | null>(null);
+   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+ 
+   const { contacts, isLoading, addContact, updateContact, deleteContact, importContacts } =
+     useContacts();
+   const {
+     groups,
+     contactGroups,
+     isLoading: groupsLoading,
+     getContactGroups,
+     addContactToGroups,
+     bulkAddToGroup,
+     bulkRemoveFromGroup,
+   } = useGroups();
+ 
+   // Filtered contacts based on search and group filters
+   const filteredContacts = useMemo(() => {
+     return contacts.filter((contact) => {
+       // Search filter
+       const matchesSearch =
+         contact.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+         contact.phone.includes(searchQuery);
+ 
+       // Group filter
+       let matchesGroup = true;
+       if (groupFilters.length > 0) {
+         const contactGroupIds = contactGroups
+           .filter((cg) => cg.contact_id === contact.id)
+           .map((cg) => cg.group_id);
+         matchesGroup = groupFilters.some((gid) => contactGroupIds.includes(gid));
+       }
+ 
+       return matchesSearch && matchesGroup;
+     });
+   }, [contacts, searchQuery, groupFilters, contactGroups]);
 
   const toggleContact = (id: string) => {
     setSelectedContacts((prev) =>
@@ -80,66 +87,111 @@ export default function Contacts() {
     }
   };
 
-  const handleAddContact = async () => {
-    if (!newContact.phone.trim()) return;
-    
-    await addContact.mutateAsync({
-      name: newContact.name,
-      phone: newContact.phone,
-      group_name: newContact.group_name,
-      notes: newContact.notes,
-      active: true,
-    });
-    
-    setNewContact({ name: "", phone: "", group_name: "General", notes: "" });
-    setAddDialogOpen(false);
+   const handleOpenAdd = () => {
+     setEditingContact(null);
+     setEditDialogOpen(true);
   };
 
-  const handleToggleActive = async (contact: Contact) => {
-    await updateContact.mutateAsync({
-      id: contact.id,
-      active: !contact.active,
-    });
+   const handleOpenEdit = (contact: Contact) => {
+     setEditingContact(contact);
+     setEditDialogOpen(true);
   };
 
-  const handleDeleteContact = async (id: string) => {
-    await deleteContact.mutateAsync(id);
-  };
+   const handleSaveContact = async (data: {
+     id?: string;
+     name: string;
+     phone: string;
+     notes: string;
+     active: boolean;
+     groupIds: string[];
+   }) => {
+     try {
+       if (data.id) {
+         // Update existing contact
+         await updateContact.mutateAsync({
+           id: data.id,
+           name: data.name,
+           notes: data.notes,
+           active: data.active,
+         });
+         await addContactToGroups.mutateAsync({
+           contactId: data.id,
+           groupIds: data.groupIds,
+         });
+       } else {
+         // Add new contact
+         const newContact = await addContact.mutateAsync({
+           name: data.name,
+           phone: data.phone,
+           notes: data.notes,
+           active: data.active,
+           group_name: "General", // Legacy field, still required by DB
+         });
+         if (newContact && data.groupIds.length > 0) {
+           await addContactToGroups.mutateAsync({
+             contactId: newContact.id,
+             groupIds: data.groupIds,
+           });
+         }
+       }
+       setEditDialogOpen(false);
+     } catch (error) {
+       console.error("Failed to save contact:", error);
+     }
+   };
+ 
+   const handleImport = async (
+     importedContacts: { name: string; phone: string; groupIds: string[] }[]
+   ) => {
+     const contactsToInsert = importedContacts.map((c) => ({
+       name: c.name,
+       phone: c.phone,
+       group_name: "General",
+       active: true,
+       notes: "",
+     }));
+ 
+     const result = await importContacts.mutateAsync(contactsToInsert);
 
-  const handleCSVImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const text = await file.text();
-    const lines = text.split("\n").filter((line) => line.trim());
-    const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
-    
-    const phoneIndex = headers.findIndex((h) => h.includes("phone"));
-    const nameIndex = headers.findIndex((h) => h.includes("name"));
-    const groupIndex = headers.findIndex((h) => h.includes("group"));
-
-    if (phoneIndex === -1) {
-      alert("CSV must have a 'phone' column");
-      return;
+     // Assign groups to imported contacts
+     if (result && importedContacts[0]?.groupIds.length > 0) {
+       for (const imported of result) {
+         const original = importedContacts.find((c) => c.phone === imported.phone);
+         if (original && original.groupIds.length > 0) {
+           await addContactToGroups.mutateAsync({
+             contactId: imported.id,
+             groupIds: original.groupIds,
+           });
+         }
+       }
     }
+ 
+     setImportExportOpen(false);
+   };
+ 
+   const handleBulkAddToGroup = async (groupId: string) => {
+     setIsBulkProcessing(true);
+     await bulkAddToGroup.mutateAsync({ contactIds: selectedContacts, groupId });
+     setIsBulkProcessing(false);
+   };
 
-    const contactsToImport = lines.slice(1).map((line) => {
-      const values = line.split(",").map((v) => v.trim().replace(/^"|"$/g, ""));
-      return {
-        phone: values[phoneIndex] || "",
-        name: nameIndex !== -1 ? values[nameIndex] || "" : "",
-        group_name: groupIndex !== -1 ? values[groupIndex] || "General" : "General",
-        active: true,
-        notes: "",
-      };
-    }).filter((c) => c.phone);
+   const handleBulkRemoveFromGroup = async (groupId: string) => {
+     setIsBulkProcessing(true);
+     await bulkRemoveFromGroup.mutateAsync({ contactIds: selectedContacts, groupId });
+     setIsBulkProcessing(false);
+   };
 
-    await importContacts.mutateAsync(contactsToImport);
-    setImportDialogOpen(false);
-    if (fileInputRef.current) fileInputRef.current.value = "";
+   const handleBulkDelete = async () => {
+     setIsBulkProcessing(true);
+     for (const id of selectedContacts) {
+       await deleteContact.mutateAsync(id);
+     }
+     setSelectedContacts([]);
+     setIsBulkProcessing(false);
+     toast({ title: `${selectedContacts.length} contacts deleted` });
   };
 
-  if (isLoading) {
+   if (isLoading || groupsLoading) {
     return (
       <div className="space-y-6">
         <div className="flex gap-4">
@@ -159,47 +211,38 @@ export default function Contacts() {
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search contacts..."
+             placeholder="Search by name or phone..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-10"
           />
         </div>
         <div className="flex gap-2">
-          <Select value={groupFilter} onValueChange={setGroupFilter}>
-            <SelectTrigger className="w-32">
-              <Filter className="h-4 w-4 mr-2" />
-              <SelectValue placeholder="Filter" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Groups</SelectItem>
-              {GROUPS.map((group) => (
-                <SelectItem key={group} value={group}>{group}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button variant="outline" size="sm" onClick={() => setImportDialogOpen(true)}>
+           <GroupFilter selectedGroupIds={groupFilters} onFilterChange={setGroupFilters} />
+           <Button variant="outline" size="sm" onClick={() => setImportExportOpen(true)}>
             <Upload className="h-4 w-4 mr-2" />
-            Import CSV
+             Import/Export
           </Button>
-          <Button size="sm" className="gradient-flame text-white border-0" onClick={() => setAddDialogOpen(true)}>
+           <Button
+             size="sm"
+             className="gradient-flame text-white border-0"
+             onClick={handleOpenAdd}
+           >
             <Plus className="h-4 w-4 mr-2" />
             Add Contact
           </Button>
         </div>
       </div>
 
-      {/* Selection Bar */}
-      {selectedContacts.length > 0 && (
-        <div className="flex items-center gap-4 p-3 rounded-lg bg-primary/5 border border-primary/20">
-          <span className="text-sm font-medium text-primary">
-            {selectedContacts.length} selected
-          </span>
-          <Button variant="ghost" size="sm" onClick={() => setSelectedContacts([])}>
-            Clear
-          </Button>
-        </div>
-      )}
+       {/* Bulk Actions Bar */}
+       <BulkActionsBar
+         selectedCount={selectedContacts.length}
+         onClear={() => setSelectedContacts([])}
+         onAddToGroup={handleBulkAddToGroup}
+         onRemoveFromGroup={handleBulkRemoveFromGroup}
+         onDelete={handleBulkDelete}
+         isProcessing={isBulkProcessing}
+       />
 
       {/* Contacts Table */}
       <div className="rounded-xl border border-border bg-card overflow-hidden">
@@ -208,15 +251,13 @@ export default function Contacts() {
             <thead>
               <tr className="bg-muted/50 border-b border-border">
                 <th className="text-left py-3 px-4 w-12">
-                  <input
-                    type="checkbox"
+                   <Checkbox
                     checked={selectedContacts.length === filteredContacts.length && filteredContacts.length > 0}
-                    onChange={toggleAll}
-                    className="rounded border-border"
+                     onCheckedChange={toggleAll}
                   />
                 </th>
                 <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Contact</th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Group</th>
+                 <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Groups</th>
                 <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Status</th>
                 <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Added</th>
                 <th className="w-12"></th>
@@ -238,12 +279,10 @@ export default function Contacts() {
                       selectedContacts.includes(contact.id) && "bg-primary/5"
                     )}
                   >
-                    <td className="py-3 px-4">
-                      <input
-                        type="checkbox"
+                     <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
+                       <Checkbox
                         checked={selectedContacts.includes(contact.id)}
-                        onChange={() => toggleContact(contact.id)}
-                        className="rounded border-border"
+                         onCheckedChange={() => toggleContact(contact.id)}
                       />
                     </td>
                     <td className="py-3 px-4">
@@ -261,7 +300,25 @@ export default function Contacts() {
                       </div>
                     </td>
                     <td className="py-3 px-4">
-                      <Badge variant="secondary">{contact.group_name}</Badge>
+                       <div className="flex flex-wrap gap-1">
+                         {getContactGroups(contact.id).map((group) => (
+                           <Badge
+                             key={group.id}
+                             variant="secondary"
+                             className="text-xs"
+                             style={{ borderColor: group.color }}
+                           >
+                             <div
+                               className="h-2 w-2 rounded-full mr-1"
+                               style={{ backgroundColor: group.color }}
+                             />
+                             {group.group_name}
+                           </Badge>
+                         ))}
+                         {getContactGroups(contact.id).length === 0 && (
+                           <span className="text-xs text-muted-foreground">No groups</span>
+                         )}
+                       </div>
                     </td>
                     <td className="py-3 px-4">
                       {contact.active ? (
@@ -287,12 +344,13 @@ export default function Contacts() {
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem onClick={() => handleToggleActive(contact)}>
-                            {contact.active ? "Mark as Stopped" : "Mark as Active"}
+                           <DropdownMenuItem onClick={() => handleOpenEdit(contact)}>
+                             <Pencil className="h-4 w-4 mr-2" />
+                             Edit Contact
                           </DropdownMenuItem>
-                          <DropdownMenuItem 
+                           <DropdownMenuItem
                             className="text-destructive"
-                            onClick={() => handleDeleteContact(contact.id)}
+                             onClick={() => deleteContact.mutateAsync(contact.id)}
                           >
                             Delete Contact
                           </DropdownMenuItem>
@@ -314,94 +372,24 @@ export default function Contacts() {
         </div>
       </div>
 
-      {/* Add Contact Dialog */}
-      <Dialog open={addDialogOpen} onOpenChange={setAddDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Add New Contact</DialogTitle>
-            <DialogDescription>
-              Add a contact with country code (e.g., +91 for India)
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="name">Name</Label>
-              <Input
-                id="name"
-                placeholder="John Doe"
-                value={newContact.name}
-                onChange={(e) => setNewContact({ ...newContact, name: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="phone">Phone (with country code)</Label>
-              <Input
-                id="phone"
-                placeholder="+91 98765 43210"
-                value={newContact.phone}
-                onChange={(e) => setNewContact({ ...newContact, phone: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="group">Group</Label>
-              <Select
-                value={newContact.group_name}
-                onValueChange={(value) => setNewContact({ ...newContact, group_name: value })}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {GROUPS.map((group) => (
-                    <SelectItem key={group} value={group}>{group}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAddDialogOpen(false)}>Cancel</Button>
-            <Button 
-              onClick={handleAddContact} 
-              disabled={addContact.isPending || !newContact.phone.trim()}
-              className="gradient-flame text-white"
-            >
-              {addContact.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Add Contact
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Import CSV Dialog */}
-      <Dialog open={importDialogOpen} onOpenChange={setImportDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Import Contacts from CSV</DialogTitle>
-            <DialogDescription>
-              Upload a CSV file with columns: phone (required), name, group
-            </DialogDescription>
-          </DialogHeader>
-          <div className="py-4">
-            <Input
-              ref={fileInputRef}
-              type="file"
-              accept=".csv"
-              onChange={handleCSVImport}
-              disabled={importContacts.isPending}
-            />
-            {importContacts.isPending && (
-              <div className="flex items-center gap-2 mt-4 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Importing contacts...
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setImportDialogOpen(false)}>Cancel</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+       {/* Edit/Add Contact Dialog */}
+       <ContactEditDialog
+         open={editDialogOpen}
+         onOpenChange={setEditDialogOpen}
+         contact={editingContact}
+         onSave={handleSaveContact}
+         isLoading={addContact.isPending || updateContact.isPending}
+       />
+ 
+       {/* Import/Export Dialog */}
+       <ImportExportDialog
+         open={importExportOpen}
+         onOpenChange={setImportExportOpen}
+         onImport={handleImport}
+         contacts={contacts}
+         selectedContactIds={selectedContacts}
+         isImporting={importContacts.isPending}
+       />
     </div>
   );
 }
