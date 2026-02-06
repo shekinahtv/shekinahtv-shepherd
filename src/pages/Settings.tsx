@@ -25,6 +25,7 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useWhatsAppSettings } from "@/hooks/useWhatsAppSettings";
 import { useWhatsAppTemplates } from "@/hooks/useWhatsAppTemplates";
+import { ConnectionStatus } from "@/components/settings/ConnectionStatus";
 import {
   Select,
   SelectContent,
@@ -69,6 +70,8 @@ export default function Settings() {
     whatsappAccessToken,
     whatsappPhoneNumberId,
     whatsappWabaId,
+    whatsappApiVersion,
+    webhookVerifyToken,
   } = useWhatsAppSettings();
 
   const { templates, syncTemplates, isSyncing } = useWhatsAppTemplates();
@@ -82,6 +85,8 @@ export default function Settings() {
   const [localAccessToken, setLocalAccessToken] = useState("");
   const [localPhoneNumberId, setLocalPhoneNumberId] = useState("");
   const [localWabaId, setLocalWabaId] = useState("");
+  const [localApiVersion, setLocalApiVersion] = useState("v19.0");
+  const [localWebhookToken, setLocalWebhookToken] = useState("");
   const [showCredentials, setShowCredentials] = useState(false);
   const [isSavingCredentials, setIsSavingCredentials] = useState(false);
 
@@ -96,7 +101,9 @@ export default function Settings() {
     setLocalAccessToken(whatsappAccessToken);
     setLocalPhoneNumberId(whatsappPhoneNumberId);
     setLocalWabaId(whatsappWabaId);
-  }, [whatsappAccessToken, whatsappPhoneNumberId, whatsappWabaId]);
+    setLocalApiVersion(whatsappApiVersion);
+    setLocalWebhookToken(webhookVerifyToken);
+  }, [whatsappAccessToken, whatsappPhoneNumberId, whatsappWabaId, whatsappApiVersion, webhookVerifyToken]);
 
   const handleSaveCredentials = async () => {
     if (!localAccessToken.trim()) {
@@ -132,6 +139,8 @@ export default function Settings() {
         { key: "whatsapp_access_token", value: localAccessToken },
         { key: "whatsapp_phone_number_id", value: localPhoneNumberId },
         { key: "whatsapp_waba_id", value: localWabaId },
+        { key: "whatsapp_api_version", value: localApiVersion },
+        { key: "webhook_verify_token", value: localWebhookToken },
       ]);
       toast({
         title: "Credentials Saved",
@@ -351,6 +360,44 @@ export default function Settings() {
                   </p>
                 </div>
 
+                <div>
+                  <label className="text-sm font-medium text-foreground mb-2 block">
+                    API Version
+                  </label>
+                  <Select
+                    value={localApiVersion}
+                    onValueChange={setLocalApiVersion}
+                  >
+                    <SelectTrigger className="font-mono text-sm">
+                      <SelectValue placeholder="Select version" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {["v22.0", "v21.0", "v20.0", "v19.0", "v18.0"].map((v) => (
+                        <SelectItem key={v} value={v}>{v}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Meta Graph API version to use
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-sm font-medium text-foreground mb-2 block">
+                    Webhook Verify Token
+                  </label>
+                  <Input
+                    type={showCredentials ? "text" : "password"}
+                    value={localWebhookToken}
+                    onChange={(e) => setLocalWebhookToken(e.target.value)}
+                    placeholder="your_custom_verify_token"
+                    className="font-mono text-sm"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Token used to verify webhook callbacks from Meta
+                  </p>
+                </div>
+
                 <div className="flex items-center gap-3 pt-2">
                   <Button 
                     onClick={handleSaveCredentials}
@@ -400,6 +447,13 @@ export default function Settings() {
                 </div>
               )}
             </div>
+
+            {/* Connection Status */}
+            <ConnectionStatus
+              accessToken={localAccessToken}
+              phoneNumberId={localPhoneNumberId}
+              wabaId={localWabaId}
+            />
 
             {/* Token Update Section */}
             <div className="rounded-xl border border-border bg-card p-6">

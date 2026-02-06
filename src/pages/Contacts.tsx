@@ -1,4 +1,5 @@
  import { useState, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Search,
   Upload,
@@ -9,6 +10,8 @@ import {
   XCircle,
    Pencil,
    Download,
+   MessageSquare,
+   Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,9 +31,11 @@ import { useContacts, Contact } from "@/hooks/useContacts";
  import { ImportExportDialog } from "@/components/contacts/ImportExportDialog";
  import { BulkActionsBar } from "@/components/contacts/BulkActionsBar";
  import { GroupFilter } from "@/components/contacts/GroupFilter";
+ import { QuickChatDialog } from "@/components/contacts/QuickChatDialog";
  import { useToast } from "@/hooks/use-toast";
 
 export default function Contacts() {
+   const navigate = useNavigate();
    const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
    const [groupFilters, setGroupFilters] = useState<string[]>([]);
@@ -39,6 +44,8 @@ export default function Contacts() {
    const [importExportOpen, setImportExportOpen] = useState(false);
    const [editingContact, setEditingContact] = useState<Contact | null>(null);
    const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+   const [quickChatOpen, setQuickChatOpen] = useState(false);
+   const [quickChatContact, setQuickChatContact] = useState<Contact | null>(null);
  
    const { contacts, isLoading, addContact, updateContact, deleteContact, importContacts } =
      useContacts();
@@ -189,7 +196,28 @@ export default function Contacts() {
      setSelectedContacts([]);
      setIsBulkProcessing(false);
      toast({ title: `${selectedContacts.length} contacts deleted` });
-  };
+   };
+
+   const handleQuickChat = (contact: Contact) => {
+     setQuickChatContact(contact);
+     setQuickChatOpen(true);
+   };
+
+   const handleBulkSendMessage = () => {
+     // Store selected contact IDs in sessionStorage for the Messages page to pick up
+     const selectedActiveContacts = contacts.filter(
+       (c) => selectedContacts.includes(c.id) && c.active
+     );
+     sessionStorage.setItem(
+       "bulkSendContacts",
+       JSON.stringify(selectedActiveContacts.map((c) => ({ id: c.id, phone: c.phone, name: c.name })))
+     );
+     navigate("/messages");
+     toast({
+       title: "Contacts loaded",
+       description: `${selectedActiveContacts.length} contacts ready to message`,
+     });
+   };
 
    if (isLoading || groupsLoading) {
     return (
@@ -241,6 +269,7 @@ export default function Contacts() {
          onAddToGroup={handleBulkAddToGroup}
          onRemoveFromGroup={handleBulkRemoveFromGroup}
          onDelete={handleBulkDelete}
+         onSendMessage={handleBulkSendMessage}
          isProcessing={isBulkProcessing}
        />
 
@@ -344,17 +373,21 @@ export default function Contacts() {
                           </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
+                           <DropdownMenuItem onClick={() => handleQuickChat(contact)}>
+                             <MessageSquare className="h-4 w-4 mr-2" />
+                             Quick Chat
+                           </DropdownMenuItem>
                            <DropdownMenuItem onClick={() => handleOpenEdit(contact)}>
                              <Pencil className="h-4 w-4 mr-2" />
                              Edit Contact
-                          </DropdownMenuItem>
+                           </DropdownMenuItem>
                            <DropdownMenuItem
                             className="text-destructive"
                              onClick={() => deleteContact.mutateAsync(contact.id)}
-                          >
+                           >
                             Delete Contact
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
+                           </DropdownMenuItem>
+                         </DropdownMenuContent>
                       </DropdownMenu>
                     </td>
                   </tr>
@@ -389,6 +422,13 @@ export default function Contacts() {
          contacts={contacts}
          selectedContactIds={selectedContacts}
          isImporting={importContacts.isPending}
+       />
+
+       {/* Quick Chat Dialog */}
+       <QuickChatDialog
+         open={quickChatOpen}
+         onOpenChange={setQuickChatOpen}
+         contact={quickChatContact}
        />
     </div>
   );

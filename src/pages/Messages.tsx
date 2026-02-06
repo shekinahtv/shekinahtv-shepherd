@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useContacts } from "@/hooks/useContacts";
+import { useGroups } from "@/hooks/useGroups";
 import { useMessages, Message } from "@/hooks/useMessages";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
@@ -56,7 +57,7 @@ interface SendResult {
 export default function Messages() {
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<MessageType>("text");
-  const [selectedGroup, setSelectedGroup] = useState<string>("all");
+  const [selectedGroupId, setSelectedGroupId] = useState<string>("all");
   const [mediaUrl, setMediaUrl] = useState("");
   const [scheduledFor, setScheduledFor] = useState<Date | null>(null);
   const [isSending, setIsSending] = useState(false);
@@ -73,18 +74,20 @@ export default function Messages() {
   const [templateVariables, setTemplateVariables] = useState<TemplateVariable[]>([]);
 
   const { contacts } = useContacts();
+  const { groups, getGroupContactIds } = useGroups();
   const { messages, isLoading: messagesLoading, createMessage } = useMessages();
   const { toast } = useToast();
 
-  // Get unique groups from contacts
-  const groups = ["all", ...new Set(contacts.map((c) => c.group_name))];
-
   // Filter ONLY active contacts - STOPPED contacts (active=false) are always excluded
   const activeContacts = contacts.filter((c) => c.active === true);
-  const targetContacts =
-    selectedGroup === "all"
-      ? activeContacts
-      : activeContacts.filter((c) => c.group_name === selectedGroup);
+  
+  // Filter by group using the bridge table
+  const targetContacts = selectedGroupId === "all"
+    ? activeContacts
+    : (() => {
+        const groupContactIds = getGroupContactIds(selectedGroupId);
+        return activeContacts.filter((c) => groupContactIds.includes(c.id));
+      })();
 
   // Build WhatsApp template components from variables
   const buildTemplateComponents = (variables: TemplateVariable[]) => {
@@ -143,8 +146,8 @@ export default function Messages() {
           content: message,
           message_type: messageType,
           media_url: mediaUrl || undefined,
-          target_group: selectedGroup === "all" ? undefined : selectedGroup,
-          target_all: selectedGroup === "all",
+          target_group: selectedGroupId === "all" ? undefined : selectedGroupId,
+          target_all: selectedGroupId === "all",
           total_recipients: targetContacts.length,
         });
 
@@ -182,8 +185,8 @@ export default function Messages() {
         content: message,
         message_type: messageType,
         media_url: mediaUrl || undefined,
-        target_group: selectedGroup === "all" ? undefined : selectedGroup,
-        target_all: selectedGroup === "all",
+        target_group: selectedGroupId === "all" ? undefined : selectedGroupId,
+        target_all: selectedGroupId === "all",
         total_recipients: targetContacts.length,
       });
 
@@ -762,29 +765,49 @@ export default function Messages() {
             Your Flock
           </h3>
           <div className="space-y-2">
+            {/* All Active Members */}
+            <button
+              onClick={() => setSelectedGroupId("all")}
+              disabled={isSending || isRetrying}
+              className={cn(
+                "w-full flex items-center justify-between p-3 rounded-lg text-left transition-all",
+                selectedGroupId === "all"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted hover:bg-muted/80 text-foreground"
+              )}
+            >
+              <span className="text-sm font-medium">All Active Members</span>
+              <Badge variant={selectedGroupId === "all" ? "secondary" : "outline"}>
+                {activeContacts.length}
+              </Badge>
+            </button>
+
+            {/* Groups from database */}
             {groups.map((group) => {
-              const count =
-                group === "all"
-                  ? activeContacts.length
-                  : activeContacts.filter((c) => c.group_name === group).length;
+              const groupContactIds = getGroupContactIds(group.id);
+              const activeInGroup = activeContacts.filter((c) => groupContactIds.includes(c.id)).length;
 
               return (
                 <button
-                  key={group}
-                  onClick={() => setSelectedGroup(group)}
+                  key={group.id}
+                  onClick={() => setSelectedGroupId(group.id)}
                   disabled={isSending || isRetrying}
                   className={cn(
                     "w-full flex items-center justify-between p-3 rounded-lg text-left transition-all",
-                    selectedGroup === group
+                    selectedGroupId === group.id
                       ? "bg-primary text-primary-foreground"
                       : "bg-muted hover:bg-muted/80 text-foreground"
                   )}
                 >
-                  <span className="text-sm font-medium capitalize">
-                    {group === "all" ? "All Active Members" : group}
-                  </span>
-                  <Badge variant={selectedGroup === group ? "secondary" : "outline"}>
-                    {count}
+                  <div className="flex items-center gap-2">
+                    <div
+                      className="h-3 w-3 rounded-full"
+                      style={{ backgroundColor: group.color }}
+                    />
+                    <span className="text-sm font-medium">{group.group_name}</span>
+                  </div>
+                  <Badge variant={selectedGroupId === group.id ? "secondary" : "outline"}>
+                    {activeInGroup}
                   </Badge>
                 </button>
               );

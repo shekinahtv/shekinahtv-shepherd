@@ -1,5 +1,5 @@
  import { useState } from "react";
- import { Tags, Trash2, X, Loader2 } from "lucide-react";
+ import { Tags, Trash2, X, Loader2, Send } from "lucide-react";
  import { Button } from "@/components/ui/button";
  import {
    DropdownMenu,
@@ -20,7 +20,7 @@
    AlertDialogHeader,
    AlertDialogTitle,
  } from "@/components/ui/alert-dialog";
- import { useGroups, Group } from "@/hooks/useGroups";
+ import { useGroups } from "@/hooks/useGroups";
  
  interface BulkActionsBarProps {
    selectedCount: number;
@@ -28,6 +28,7 @@
    onAddToGroup: (groupId: string) => Promise<void>;
    onRemoveFromGroup: (groupId: string) => Promise<void>;
    onDelete: () => Promise<void>;
+   onSendMessage?: () => void;
    isProcessing?: boolean;
  }
  
@@ -37,6 +38,7 @@
    onAddToGroup,
    onRemoveFromGroup,
    onDelete,
+   onSendMessage,
    isProcessing,
  }: BulkActionsBarProps) {
    const { groups } = useGroups();
@@ -100,6 +102,19 @@
                </DropdownMenuSub>
              </DropdownMenuContent>
            </DropdownMenu>
+ 
+           {onSendMessage && (
+             <Button
+               variant="outline"
+               size="sm"
+               onClick={onSendMessage}
+               disabled={isProcessing}
+               className="text-primary hover:text-primary"
+             >
+               <Send className="h-4 w-4 mr-2" />
+               Send Message
+             </Button>
+           )}
  
            <Button
              variant="outline"
