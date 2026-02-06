@@ -117,5 +117,8 @@ export function useWhatsAppSettings() {
     whatsappAccessToken: settings.whatsapp_access_token || "",
     whatsappPhoneNumberId: settings.whatsapp_phone_number_id || "",
     whatsappWabaId: settings.whatsapp_waba_id || "",
+    // Additional settings
+    whatsappApiVersion: settings.whatsapp_api_version || "v19.0",
+    webhookVerifyToken: settings.webhook_verify_token || "",
   };
 }
