@@ -60,7 +60,16 @@ export function QuickChatDialog({ open, onOpenChange, contact }: QuickChatDialog
         },
       });
 
-      if (error) throw error;
+      if (error) {
+        let realError = error.message || "Unknown error";
+        try {
+          const ctx = typeof error.context === 'object' && error.context !== null
+            ? (error.context instanceof Response ? await error.context.json() : error.context)
+            : null;
+          if (ctx?.error) realError = ctx.error;
+        } catch { /* use fallback */ }
+        throw new Error(realError);
+      }
 
       queryClient.invalidateQueries({ queryKey: ["messages"] });
 

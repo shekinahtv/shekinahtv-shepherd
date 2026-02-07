@@ -138,27 +138,37 @@ async function sendTemplateMessage(
       }
     );
 
-    if (response.status === 200) {
+    if (response.ok) {
       return { success: true, retried: retryCount > 0 };
     }
 
     const errorData = await response.json().catch(() => ({}));
+    const metaError = errorData?.error || {};
     
     // Log full Meta error response for debugging
     safeLog("error", "Meta API template error response", {
       status: response.status,
-      errorCode: errorData?.error?.code,
-      errorType: errorData?.error?.type,
-      errorMessage: errorData?.error?.message,
-      errorUserMsg: errorData?.error?.error_user_msg,
-      errorSubcode: errorData?.error?.error_subcode,
-      fbTraceId: errorData?.error?.fbtrace_id,
+      errorCode: metaError.code,
+      errorType: metaError.type,
+      errorMessage: metaError.message,
+      errorUserMsg: metaError.error_user_msg,
+      errorSubcode: metaError.error_subcode,
+      fbTraceId: metaError.fbtrace_id,
+      errorData: metaError.error_data ? JSON.stringify(metaError.error_data) : undefined,
     });
 
+    // Build a detailed error message with Meta error code and details
+    const parts: string[] = [];
+    if (metaError.message) parts.push(metaError.message);
+    if (metaError.error_user_msg && metaError.error_user_msg !== metaError.message) {
+      parts.push(metaError.error_user_msg);
+    }
+    if (metaError.code) parts.push(`(Code: ${metaError.code})`);
+    if (metaError.error_subcode) parts.push(`(Subcode: ${metaError.error_subcode})`);
+    if (metaError.error_data?.details) parts.push(`Details: ${metaError.error_data.details}`);
+    
     const errorMessage = sanitizeErrorMessage(
-      errorData?.error?.error_user_msg ||
-      errorData?.error?.message ||
-      `HTTP ${response.status}: ${errorData?.error?.type || "Unknown error"}`
+      parts.length > 0 ? parts.join(" — ") : `HTTP ${response.status}`
     );
 
     const isRetryable =
@@ -236,16 +246,37 @@ async function sendWhatsAppMessage(
       }
     );
 
-    if (response.status === 200) {
+    if (response.ok) {
       return { success: true, retried: retryCount > 0 };
     }
 
     const errorData = await response.json().catch(() => ({}));
-    // Sanitize error message before storing/returning
+    const metaError = errorData?.error || {};
+    
+    // Log full Meta error response for debugging
+    safeLog("error", "Meta API message error response", {
+      status: response.status,
+      errorCode: metaError.code,
+      errorType: metaError.type,
+      errorMessage: metaError.message,
+      errorUserMsg: metaError.error_user_msg,
+      errorSubcode: metaError.error_subcode,
+      fbTraceId: metaError.fbtrace_id,
+      errorData: metaError.error_data ? JSON.stringify(metaError.error_data) : undefined,
+    });
+
+    // Build a detailed error message with Meta error code and details
+    const parts: string[] = [];
+    if (metaError.message) parts.push(metaError.message);
+    if (metaError.error_user_msg && metaError.error_user_msg !== metaError.message) {
+      parts.push(metaError.error_user_msg);
+    }
+    if (metaError.code) parts.push(`(Code: ${metaError.code})`);
+    if (metaError.error_subcode) parts.push(`(Subcode: ${metaError.error_subcode})`);
+    if (metaError.error_data?.details) parts.push(`Details: ${metaError.error_data.details}`);
+    
     const errorMessage = sanitizeErrorMessage(
-      errorData?.error?.message ||
-      errorData?.error?.error_user_msg ||
-      `HTTP ${response.status}`
+      parts.length > 0 ? parts.join(" — ") : `HTTP ${response.status}`
     );
 
     // Retry on transient errors (rate limits, server errors)
