@@ -168,12 +168,16 @@ Deno.serve(async (req) => {
           }
         }
 
+        // Store exact language code from Meta (e.g., en_US, ta_IN) without modification
+        const exactLanguageCode = template.language;
+        safeLog("info", `Syncing template: ${template.name}, language: ${exactLanguageCode}, category: ${template.category}`);
+
         // Upsert into database
         const { error: upsertError } = await supabaseAdmin
           .from("whatsapp_templates")
           .upsert({
             name: template.name,
-            language: template.language,
+            language: exactLanguageCode,
             category: template.category.toLowerCase(),
             body_text: bodyText,
             updated_at: new Date().toISOString(),
