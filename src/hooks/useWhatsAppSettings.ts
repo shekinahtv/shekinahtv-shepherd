@@ -120,5 +120,9 @@ export function useWhatsAppSettings() {
     // Additional settings
     whatsappApiVersion: settings.whatsapp_api_version || "v19.0",
     webhookVerifyToken: settings.webhook_verify_token || "",
+    // Connection status
+    connectionStatus: settings.connection_status || "",
+    connectionPhone: settings.connection_phone || "",
+    connectionLastChecked: settings.connection_last_checked || "",
   };
 }

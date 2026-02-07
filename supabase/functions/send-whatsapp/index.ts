@@ -107,16 +107,23 @@ async function sendTemplateMessage(
   retryCount = 0
 ): Promise<{ success: boolean; error?: string; retried?: boolean }> {
   try {
+    // Build template object - only include components if variables are present
+    const templateObj: Record<string, unknown> = {
+      name: templateName,
+      language: { code: languageCode },
+    };
+
+    // Only add components when there are actual parameters to send
+    if (components && components.length > 0) {
+      templateObj.components = components;
+    }
+
     const body: Record<string, unknown> = {
       messaging_product: "whatsapp",
       to: phone,
       type: "template",
       recipient_type: "individual",
-      template: {
-        name: templateName,
-        language: { code: languageCode },
-        components: components || [],
-      },
+      template: templateObj,
     };
 
     const response = await fetch(
@@ -136,10 +143,22 @@ async function sendTemplateMessage(
     }
 
     const errorData = await response.json().catch(() => ({}));
+    
+    // Log full Meta error response for debugging
+    safeLog("error", "Meta API template error response", {
+      status: response.status,
+      errorCode: errorData?.error?.code,
+      errorType: errorData?.error?.type,
+      errorMessage: errorData?.error?.message,
+      errorUserMsg: errorData?.error?.error_user_msg,
+      errorSubcode: errorData?.error?.error_subcode,
+      fbTraceId: errorData?.error?.fbtrace_id,
+    });
+
     const errorMessage = sanitizeErrorMessage(
-      errorData?.error?.message ||
       errorData?.error?.error_user_msg ||
-      `HTTP ${response.status}`
+      errorData?.error?.message ||
+      `HTTP ${response.status}: ${errorData?.error?.type || "Unknown error"}`
     );
 
     const isRetryable =

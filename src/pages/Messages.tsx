@@ -636,52 +636,30 @@ export default function Messages() {
           </Button>
         </div>
 
-        {/* Message Preview */}
-        <div className="rounded-xl border border-border bg-card p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-4">
-            {messageType === "template" ? "Template Preview" : "Message Preview"}
-          </h3>
-          <div className="max-w-sm mx-auto">
-            <div className="bg-muted rounded-2xl rounded-tl-none p-4">
-              {messageType === "template" ? (
-                <>
-                  <div className="flex items-center gap-2 mb-2">
-                    <FileText className="h-4 w-4 text-primary" />
-                    <span className="text-xs font-medium text-primary">Template Message</span>
+        {/* Message Preview - only for non-template types (TemplateComposer handles template preview) */}
+        {messageType !== "template" && (
+          <div className="rounded-xl border border-border bg-card p-6">
+            <h3 className="text-lg font-semibold text-foreground mb-4">
+              Message Preview
+            </h3>
+            <div className="max-w-sm mx-auto">
+              <div className="bg-muted rounded-2xl rounded-tl-none p-4">
+                {mediaUrl && (messageType === "image" || messageType === "link") && (
+                  <div className="mb-2 rounded-lg bg-secondary h-32 flex items-center justify-center text-muted-foreground text-sm">
+                    {messageType === "image" ? "📷 Image Preview" : "🔗 Link Preview"}
                   </div>
-                  <p className="text-sm font-medium text-foreground">
-                    {templateName || "Select a template..."}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Language: {templateLanguage}
-                  </p>
-                  {templateVariables.length > 0 && (
-                    <div className="mt-2 pt-2 border-t border-border">
-                      <p className="text-xs text-muted-foreground">
-                        Variables: {templateVariables.map((v, i) => `{{${i + 1}}}=${v.value}`).join(", ")}
-                      </p>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  {mediaUrl && (messageType === "image" || messageType === "link") && (
-                    <div className="mb-2 rounded-lg bg-secondary h-32 flex items-center justify-center text-muted-foreground text-sm">
-                      {messageType === "image" ? "📷 Image Preview" : "🔗 Link Preview"}
-                    </div>
-                  )}
-                  <p className="text-sm text-foreground whitespace-pre-wrap">
-                    {message || "Your message of hope will appear here..."}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-2">Reply STOP to unsubscribe</p>
-                </>
-              )}
-              <p className="text-xs text-muted-foreground mt-2 text-right">
-                {scheduledFor ? format(scheduledFor, "MMM d, h:mm a") : "Just now"}
-              </p>
+                )}
+                <p className="text-sm text-foreground whitespace-pre-wrap">
+                  {message || "Your message of hope will appear here..."}
+                </p>
+                <p className="text-xs text-muted-foreground mt-2">Reply STOP to unsubscribe</p>
+                <p className="text-xs text-muted-foreground mt-2 text-right">
+                  {scheduledFor ? format(scheduledFor, "MMM d, h:mm a") : "Just now"}
+                </p>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Message History */}
         <Collapsible open={showHistory} onOpenChange={setShowHistory}>
